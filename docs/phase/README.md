@@ -1,5 +1,9 @@
 # docs/phase
 
+## Logic tree overview and node details — planned — 2026-11-25
+
+[Phase 95](phase-95.md) / [checklist](phase-95-checklist.md), DEV-044: ロジックツリーの初期画面で親子関係を木として示し、論点を選ぶと詳細カードを開く。実装は未着手。
+
 ## Shared bibliography and PDF references — planned — 2026-11-20
 
 [Phase 94](phase-94.md) / [checklist](phase-94-checklist.md) plans shared bibliography definitions across Document Projects and numbered, document-local references in Japanese and English article PDFs. It retains SmartDox's existing `bib:[key]` syntax. Implementation is unstarted and all checklist items are OPEN.

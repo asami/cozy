@@ -1,9 +1,13 @@
 # Cozy Development Strategy
 
 Date: 2026-07-28
-Updated: 2026-11-20 (Asia/Tokyo)
+Updated: 2026-11-25 (Asia/Tokyo)
 
 Status: active
+
+## Logic tree overview and node details — planned — 2026-11-25
+
+[Phase 95](../phase/phase-95.md) / [checklist](../phase/phase-95-checklist.md), DEV-044, makes Core Step containment the primary view of the native v2 logic-tree overview. Selecting a node opens its detail card with the question, claims, explanation pattern and supporting roles. The Phase 95 plan has its own acceptance ledger.
 
 ## Shared bibliography and PDF references — planned — 2026-11-20
 
@@ -1831,6 +1835,7 @@ Origin:
 | DEV-041 | [LexiDox proposal](../phase/lexidox-typed-schema-proposal.md); [2026-11-16 allocation and reconciliation](../journal/2026/11/2026-11-16-development-plan-review-reconciliation.md) | Consume SmartDox-owned typed sections, free sections and agreed Knowledge Space/Term/Concept metadata through existing Cozy BoK integration; confirm producer ownership and identity semantics before implementation. | NEW_PHASE | [Phase 92](../phase/phase-92.md) / [checklist](../phase/phase-92-checklist.md), checklist evidence complete; native local closure governed by retained workflow result | ADOPTED |
 | DEV-042 | [2026-11-09 strict generation plan](../phase/phase-89.md); [2026-11-16 Strategy registration](../journal/2026/11/2026-11-16-development-plan-review-reconciliation.md) | Deliver SLP-COZY normal generation and direct-emitter qualification to sm-workflow 8.1-B/C, preserving the existing COZY-01–COZY-05 scope and the independent B/C dependency boundaries. | MERGED_EXISTING_PHASE | [Phase 89](../phase/phase-89.md) / [checklist](../phase/phase-89-checklist.md), PLANNED, unstarted | ADOPTED |
 | DEV-043 | [2026-11-17 DDD review request](../journal/2026/11/2026-11-17-term-pattern-presentation-plan.md) | Carry glossary-owned labels and original-language pattern names through accepted producer metadata into HTML and LaTeX/PDF color and typography. Supply LexiDox grammar/parser/validation/serialization delivery, versioned Core-side term identity/presentation intent and Document/renderer propagation, original-language/established-Japanese-translation/Japanese profiles, PDF selection and HTML reader switching, including bold/color pattern styles; deliver usable versions/configuration before downstream DDD adoption. | NEW_PHASE | [Phase 93](../phase/phase-93.md) / [checklist](../phase/phase-93-checklist.md), four Steps accepted; documentation-repair re-review and native release closure pending | ADOPTED |
+| DEV-044 | [2026-11-25 KnowledgeHub provenance report review](../journal/2026/11/2026-11-25-logic-tree-display-improvement-plan.md) | Show the Core Step hierarchy as the initial view of the v2 logic tree and reveal a selected node’s detail card, with bilingual and keyboard acceptance. | NEW_PHASE | [Phase 95](../phase/phase-95.md) / [checklist](../phase/phase-95-checklist.md), PLANNED, unstarted | ADOPTED |
 
 The Phase 71 sequence is a serial, single-Cozy-repository planning split.
 The current user-approved completion boundaries are in the
