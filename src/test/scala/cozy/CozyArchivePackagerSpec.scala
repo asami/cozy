@@ -22,7 +22,8 @@ import play.api.libs.json.{Json, JsObject, JsValue}
  *  version Jun. 18, 2026
  *  version Jul. 31, 2026
  *  version Aug. 25, 2026
- * @version Oct.  9, 2026
+ *  version Oct.  9, 2026
+ * @version Nov. 28, 2026
  * @author  ASAMI, Tomoharu
  */
 class CozyArchivePackagerSpec extends AnyWordSpec with Matchers with GivenWhenThen {
@@ -1610,7 +1611,7 @@ class CozyArchivePackagerSpec extends AnyWordSpec with Matchers with GivenWhenTh
   }
 
     "admitted staged distributions" which {
-      "package prebuilt Scaladoc after current source changes and removal with normalized historical metadata" in {
+      "exclude supplied Scaladoc from primary CARs while retaining read-only stage admission" in {
         _with_temp_dir("cozy-car-scaladoc-prebuilt") { dir =>
           Given("a complete public Scaladoc stage and its required manifest")
           val projectdir = dir.resolve("project")
@@ -1623,26 +1624,52 @@ class CozyArchivePackagerSpec extends AnyWordSpec with Matchers with GivenWhenTh
           val manifestpath = staging.resolve("scaladoc-manifest.json")
           val canonical = Json.parse(Files.readString(manifestpath))
           val historical = _manifest_with_extras(manifestpath)
-          val payload = _scaladoc_manifest_entries(staging).map { path =>
-            path -> Files.readAllBytes(staging.resolve(path)).toVector
-          }
           val archive = dir.resolve("out/prebuilt.car")
           _write(source, "changed current source")
-          When("the CAR consumes the supplied Scaladoc stage after a source edit")
+          When("the primary CAR receives the supplied Scaladoc stage after a source edit")
           _package_staged_car(projectdir, mainjar, archive, Some(staging), None)
-          Then("the CAR projects only valid required manifest fields and exactly preserves payload bytes")
-          Json.parse(_zip_text(archive, "scaladoc/scaladoc-manifest.json")) shouldBe canonical
-          payload.foreach { case (path, bytes) => _zip_bytes(archive, s"scaladoc/$path").toVector shouldBe bytes }
-          _zip_entries(archive).filter(_.startsWith("scaladoc/")) shouldBe
-            (payload.map { case (path, _) => s"scaladoc/$path" }.toSet + "scaladoc/scaladoc-manifest.json")
+          Then("the primary CAR contains no staged index, search assets, payload or manifest")
+          _zip_entries(archive).exists(_.startsWith("scaladoc/")) shouldBe false
+          _zip_text(archive, "component-descriptor.json") should not include "PublicApi"
+          Json.parse(CozyScaladocStaging.verify(staging).manifestText) shouldBe canonical
           Files.readString(manifestpath) shouldBe historical
           Given("the same prebuilt distribution after current sources are removed")
           _delete_tree(projectdir.resolve("src/main/scala"))
           When("Cozy packages the supplied stage again")
           _package_staged_car(projectdir, mainjar, archive, Some(staging), None)
           Then("source absence does not add a freshness authority or alter the original manifest")
-          Json.parse(_zip_text(archive, "scaladoc/scaladoc-manifest.json")) shouldBe canonical
+          _zip_entries(archive).exists(_.startsWith("scaladoc/")) shouldBe false
+          Json.parse(CozyScaladocStaging.verify(staging).manifestText) shouldBe canonical
           Files.readString(manifestpath) shouldBe historical
+        }
+      }
+
+      "exclude conventional static Scaladoc in explicit and default CAR directories with documentation enabled or omitted" in {
+        for {
+          explicit <- Vector(false, true)
+          enabled <- Vector(false, true)
+        } _with_temp_dir("cozy-car-static-scaladoc") { dir =>
+          Given("a conventional static Scaladoc payload beside unrelated manual and Web content")
+          val projectdir = dir.resolve("project")
+          val cardir = if (explicit) dir.resolve("selected-car") else projectdir.resolve("src/main/car")
+          _write(cardir.resolve("scaladoc/index.html"), "generated documentation")
+          _write(cardir.resolve("scaladoc/index.js"), "generated search")
+          _write(cardir.resolve("scaladoc/scaladoc.zip"), "bundled generated documentation")
+          _write(cardir.resolve("manual/guide.md"), "authored manual")
+          _write(projectdir.resolve("src/main/web/app/index.html"), "application page")
+          val staging = _write_scaladoc_staging(projectdir)
+          val mainjar = _write(dir.resolve("artifacts/main.jar"), "main")
+          val archive = dir.resolve("out/primary.car")
+          When("the primary CAR is packaged with the selected CAR directory and documentation choice")
+          _package_staged_car(projectdir, mainjar, archive, if (enabled) Some(staging) else None, None,
+            if (explicit) List("--car-dir", cardir.toString) else Nil)
+          Then("the actual archive omits all conventional ScalaDoc while retaining its runtime and authored resources")
+          val entries = _zip_entries(archive)
+          entries.exists(_.startsWith("scaladoc/")) shouldBe false
+          entries should contain("component/main.jar")
+          _zip_text(archive, "manual/guide.md") shouldBe "authored manual"
+          _zip_text(archive, "web/app/index.html") shouldBe "application page"
+          Files.isRegularFile(cardir.resolve("scaladoc/index.html")) shouldBe true
         }
       }
 
@@ -1875,7 +1902,7 @@ class CozyArchivePackagerSpec extends AnyWordSpec with Matchers with GivenWhenTh
       }
 
       "reject declared restricted payloads and ambiguous CAR manifest replacements" in {
-        Vector("restrictedDeclared", "sourceCollision", "scaladocCollision").foreach { kind =>
+        Vector("restrictedDeclared", "sourceCollision").foreach { kind =>
           _with_temp_dir("cozy-car-stage-intake") { dir =>
             Given("valid restricted source and Scaladoc stages")
             val projectdir = _write_release_source_project(dir.resolve("project"), "restricted")
@@ -1896,7 +1923,6 @@ class CozyArchivePackagerSpec extends AnyWordSpec with Matchers with GivenWhenTh
                 val json = Json.parse(Files.readString(path)).as[JsObject]
                 _write(path, Json.stringify(json + ("entries" -> Json.arr(Json.obj("path" -> "Private.scala")))))
               case "sourceCollision" => _write(projectdir.resolve("src/main/car/source/release-source-manifest.json"), "ambiguous")
-              case "scaladocCollision" => _write(projectdir.resolve("src/main/car/scaladoc/scaladoc-manifest.json"), "ambiguous")
             }
             When("the invalid stage is packaged")
             val error = the[Throwable] thrownBy _package_staged_car(projectdir, mainjar, archive, Some(scaladoc), Some(source))
@@ -2036,9 +2062,6 @@ class CozyArchivePackagerSpec extends AnyWordSpec with Matchers with GivenWhenTh
       try input.readAllBytes() finally input.close()
     } finally zip.close()
   }
-
-  private def _scaladoc_manifest_entries(staging: Path): Vector[String] =
-    _scaladoc_entries(staging)
 
   private def _scaladoc_entries(staging: Path): Vector[String] = {
     val stream = Files.walk(staging)

@@ -7,7 +7,7 @@ import java.util.zip.{ZipEntry, ZipInputStream, ZipOutputStream}
 
 import scala.collection.JavaConverters._
 
-import cozy.Cozy
+import cozy.{CarPackagingSpecSupport, Cozy}
 import org.scalacheck.{Gen, Prop, Test}
 import play.api.libs.json.{JsObject, Json}
 import org.scalatest.GivenWhenThen
@@ -17,7 +17,8 @@ import org.scalatest.wordspec.AnyWordSpec
 /*
  * @since   Aug. 20, 2026
  *  version Aug. 21, 2026
- * @version Oct. 10, 2026
+ *  version Oct. 10, 2026
+ * @version Nov. 28, 2026
  * @author  ASAMI, Tomoharu
  */
 object SubcomponentReleasePackagingSpec {
@@ -86,6 +87,110 @@ final class SubcomponentReleasePackagingSpec
           error.getMessage should include("publish-subcomponent-release output")
           error.getMessage should include("symbolic link or nonregular leaf")
           error.getMessage should include(destination.toString)
+        }
+      }
+
+      "create public ScalaDoc only in the declared version-matched Documentation child and retain that CAR in the release" in {
+        _with_temp_dir("phase86-documentation-child") { root =>
+          Given("an existing Documentation member with an explicit ScalaDoc index resource path")
+          val fixture = _fixture(root)
+          _write(fixture.composition, _composition.replace("documentation/README.md", "documentation/scaladoc/index.html"))
+          val staging = _scaladoc_stage(root)
+          val originalstage = _tree_bytes(staging)
+          val childproject = _documentation_project(root)
+          val childcar = root.resolve("generated/documentation.car")
+          When("Cozy builds that declared child from the verified public ScalaDoc stage")
+          _package_documentation(childproject, childcar, staging, fixture.composition, root)
+          Then("the child owns the declared index, its linked assets and normalized manifest under the existing resource payload layout")
+          val childentries = _zip_entry_names(childcar).toSet
+          val prefix = "payload/documentation/scaladoc/"
+          childentries.filter(_.startsWith(prefix)) shouldBe Set(
+            prefix + "index.html", prefix + "index.js", prefix + "fixture/PublicApi.html", prefix + "scaladoc-manifest.json")
+          _zip_entry_text(childcar, prefix + "index.html") shouldBe Files.readString(staging.resolve("index.html"))
+          _zip_entry_text(childcar, prefix + "index.js") shouldBe Files.readString(staging.resolve("index.js"))
+          _zip_entry_text(childcar, prefix + "fixture/PublicApi.html") shouldBe Files.readString(staging.resolve("fixture/PublicApi.html"))
+          Json.parse(_zip_entry_text(childcar, prefix + "scaladoc-manifest.json")) shouldBe
+            Json.parse(CozyScaladocStaging.verify(staging).manifestText)
+          _tree_bytes(staging) shouldBe originalstage
+          val childbytes = Files.readAllBytes(childcar).toVector
+          val parentbytes = Files.readAllBytes(fixture.parentcar).toVector
+          val compositionbytes = Files.readAllBytes(fixture.composition).toVector
+          val release = root.resolve("release.car")
+          When("the existing release packager assembles the completed Documentation child with its parent")
+          Cozy.main(_package_arguments(fixture, release, childcars = childcar +: fixture.childcars.tail))
+          Then("the release copies the created child and parent exactly and keeps their declared identities and composition")
+          _zip_entry_bytes(release, s"payload/children/${_documentation_id}.car").toVector shouldBe childbytes
+          _zip_entry_bytes(release, "payload/parent.car").toVector shouldBe parentbytes
+          _zip_entry_bytes(release, "composition.json").toVector shouldBe compositionbytes
+          _zip_entry_names(fixture.parentcar).exists(_.contains("scaladoc")) shouldBe false
+          Files.readAllBytes(childcar).toVector shouldBe childbytes
+        }
+      }
+
+      "omit optional Documentation without reading the conventional ScalaDoc stage or changing the parent CAR" in {
+        _with_temp_dir("phase86-documentation-omitted") { root =>
+          Given("a release whose Documentation child is optional and whose conventional ScalaDoc stage is invalid")
+          val fixture = _fixture(root)
+          val composition = Json.parse(_composition).as[JsObject]
+          val members = (composition \ "members").as[Vector[JsObject]].map { member =>
+            if ((member \ "role").as[String] == _documentation_role) member + ("required" -> Json.toJson(false)) else member
+          }
+          _write(fixture.composition, Json.stringify(composition + ("members" -> Json.toJson(members))))
+          _write(fixture.parentproject.resolve("target/cozy/scaladoc/scaladoc-manifest.json"), "invalid unused stage")
+          val parentbytes = Files.readAllBytes(fixture.parentcar).toVector
+          val release = root.resolve("without-documentation.car")
+          When("the ordinary release command supplies only the required SourceCode and optional presentation children")
+          Cozy.main(_package_arguments(fixture, release, requiredchildren = Vector(_source_code_id), childcars = fixture.childcars.tail))
+          Then("the release contains the unchanged runtime parent and no Documentation child or generated ScalaDoc")
+          _zip_entry_names(release) should not contain s"payload/children/${_documentation_id}.car"
+          _zip_entry_bytes(release, "payload/parent.car").toVector shouldBe parentbytes
+          _zip_entry_names(fixture.parentcar).exists(_.contains("scaladoc")) shouldBe false
+        }
+      }
+
+      "reject static payload collisions with the declared Documentation resource instead of replacing authored content" in {
+        _with_temp_dir("phase86-documentation-collision") { root =>
+          Given("a declared Documentation child whose selected resource directory already has authored content")
+          val fixture = _fixture(root)
+          _write(fixture.composition, _composition.replace("documentation/README.md", "documentation/scaladoc/index.html"))
+          val project = _documentation_project(root)
+          val authored = _write(project.resolve("src/main/car/payload/documentation/scaladoc/index.html"), "authored page")
+          val stage = _scaladoc_stage(root)
+          val archive = root.resolve("rejected.car")
+          When("Cozy attempts to place its verified public ScalaDoc at that declared resource")
+          val error = intercept[Throwable] {
+            _package_documentation(project, archive, stage, fixture.composition, root)
+          }
+          Then("the collision is explicit, the authored page is retained and no child CAR is created")
+          error.getMessage should include("collides with declared Documentation staging")
+          Files.readString(authored) shouldBe "authored page"
+          Files.exists(archive) shouldBe false
+        }
+      }
+
+      "reject an undeclared, mismatched or unusable Documentation target before creating its CAR" in {
+        val candidates = Vector(
+          "role" -> (_composition.replace("documentation/README.md", "documentation/scaladoc/index.html").replace("\"role\":\"Documentation\"", "\"role\":\"Manual\""), "requires a declared Documentation member"),
+          "technology" -> (_composition.replace("documentation/README.md", "documentation/scaladoc/index.html").replace("\"implementationTechnology\":\"CAR\"", "\"implementationTechnology\":\"URL\""), "Documentation member must use CAR"),
+          "version" -> (_composition.replace("documentation/README.md", "documentation/scaladoc/index.html").replace(_parent_composition, _parent_composition.replace(_version, "0.2.0-SNAPSHOT")), "field=version"),
+          "index" -> (_composition, "logicalPath must select index.html"),
+          "identity" -> (_composition.replace("documentation/README.md", "documentation/scaladoc/index.html").replace("RscDocumentation", "RscOtherDocumentation"), "source=Documentation child")
+        )
+        candidates.foreach { case (kind, (composition, diagnostic)) =>
+          _with_temp_dir(s"phase86-documentation-target-$kind") { root =>
+            Given(s"a supplied public ScalaDoc stage and a $kind mismatch in its declared target")
+            val fixture = _fixture(root)
+            _write(fixture.composition, composition)
+            val stage = _scaladoc_stage(root)
+            val archive = root.resolve("rejected.car")
+            When("Cozy checks the Documentation target before writing the archive")
+            val error = intercept[Throwable] {
+              _package_documentation(_documentation_project(root), archive, stage, fixture.composition, root)
+            }
+            Then("the declared target error is explicit and no child archive is created")
+            error.getMessage should include(diagnostic)
+            Files.exists(archive) shouldBe false
+          }
         }
       }
 
@@ -312,6 +417,43 @@ final class SubcomponentReleasePackagingSpec
   private val _web_presentation_role = "ExternalPlatformPresentation"
   private val _published_at = "2026-08-20T00:00:00Z"
 
+  private def _scaladoc_stage(root: Path): Path = {
+    val staging = root.resolve("public-scaladoc")
+    _write(staging.resolve("index.html"), "<html><a href=\"fixture/PublicApi.html\">Public API meaning</a></html>")
+    _write(staging.resolve("index.js"), "window.searchIndex = ['PublicApi']")
+    _write(staging.resolve("fixture/PublicApi.html"), "<html>Public API contract</html>")
+    _write(staging.resolve("unselected.html"), "not declared")
+    _write(staging.resolve("scaladoc-manifest.json"), Json.prettyPrint(Json.obj(
+      "schema" -> CozyScaladocStaging.Schema,
+      "entries" -> Vector("fixture/PublicApi.html", "index.html", "index.js").map(path => Json.obj("path" -> path)),
+      "unknown" -> true
+    )))
+    staging
+  }
+
+  private def _documentation_project(root: Path): Path = {
+    val project = root.resolve("documentation-project")
+    _write(project.resolve("project.yaml"),
+      s"""project:
+         |  namespace: ${_namespace}
+         |  id: RscDocumentation
+         |  name: rsc-documentation
+         |  component:
+         |    version: ${_version}
+         |""".stripMargin)
+    project
+  }
+
+  private def _package_documentation(project: Path, archive: Path, stage: Path, composition: Path, root: Path): Unit = {
+    val mainjar = _write(root.resolve("artifacts/main.jar"), "documentation implementation")
+    val coordinate = CozyComponentReleaseCoordinateCodec.admit(_namespace, "RscDocumentation", _version, "Documentation packaging fixture")
+    CarPackagingSpecSupport.buildCarWithContract(List(
+      "--project-dir", project.toString, "--main-jar", mainjar.toString,
+      "--save", archive.toString, "--name", coordinate.mavenArtifactId, "--component", "RscDocumentation", "--version", _version,
+      "--scaladoc-dir", stage.toString, "--composition", composition.toString
+    ))
+  }
+
   private def _fixture(root: Path): Fixture = {
     val parentproject = root.resolve("parent-project")
     _write(
@@ -448,6 +590,19 @@ final class SubcomponentReleasePackagingSpec
       }
     } finally input.close()
     names.toVector
+  }
+
+  private def _zip_entry_bytes(source: Path, target: String): Array[Byte] = {
+    val input = new ZipInputStream(Files.newInputStream(source))
+    try {
+      var entry = input.getNextEntry
+      while (entry != null) {
+        if (entry.getName == target) return input.readAllBytes()
+        input.closeEntry()
+        entry = input.getNextEntry
+      }
+      sys.error(s"zip entry not found: $target")
+    } finally input.close()
   }
 
   private def _zip_entry_text(source: Path, target: String): String = {
