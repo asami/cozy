@@ -1,6 +1,7 @@
 # Phase 86: Semantic ScalaDoc and Documentation Subcomponent Packaging
 
-status=planned
+status=closed
+closed_at=2026-12-03
 planned_at=2026-10-16
 depends_on=[Phase 71.5]
 runtime_consumer=[goldenport-cncf Phase 112]
@@ -28,6 +29,23 @@ Cozy-generated code cannot own hand-written Component documentation, but generat
 ## Acceptance
 
 A representative CML model produces Scala source whose important generated API carries deterministic semantic ScalaDoc. Ordinary ScalaDoc generation renders that meaning. Inspect the produced archives: the primary Component CAR contains no generated ScalaDoc payload (HTML, index/search assets or bundled ScalaDoc archive), with or without documentation publication. When enabled, the matching Documentation Subcomponent alone contains the ScalaDoc index and linked assets and is consumable by CNCF Phase 112. With documentation omitted, the primary CAR still builds and runs without it.
+
+## Completion
+
+S86.1 (`f19bc28d`) and S86.2 (`15aafd5f`) were accepted. The independent
+Phase review accepted all three conditions and sm-workflow completed the
+Phase in Session `21b2b87df9cfe070f31b670fc684add4` with final local
+commit `aa06347e`. Retained validation includes Compile, 38 focused tests,
+and 4,130 passing tests with zero failures and 25 cancellations in the full
+test run.
+
+Ordinary ScalaDoc rendered the representative Cozy-generated API
+documentation. The production primary CAR built and activated with
+Documentation omitted. When enabled, the version-matched Documentation CAR
+contained the verified public ScalaDoc files and linked assets. The fixed
+CNCF runtime resolved the resource through its existing resolver and applied
+the expected access and release-version rules. CNCF Phase 112 owns the Web
+projection.
 
 ## Non-goals
 
@@ -80,21 +98,14 @@ does not record their completion. Runtime activation remains owned by CNCF.
 
 ## Separately owned build-plugin integration
 
-The current sbt-cozy `src/main/scala/org/goldenport/cozy/CozyPlugin.scala`
-`cozyBuildCar` task unconditionally evaluates `cozyScaladocArchive` and passes
-its stage to `CozySbtBridge.packageCar`. `cozyScaladocArchive` dynamically invokes
-`Compile / doc` after checking public ScalaDoc options. Thus primary archive
-exclusion can be implemented in Cozy while the current plugin still requires
-documentation generation for its ordinary build task.
+sbt-cozy commit `8a8adb69` completed the build-plugin integration. Development
+builds and default production builds omit ScalaDoc HTML and doc JAR
+generation. Explicit production opt-in generates both. The main CAR
+excludes ScalaDoc in every mode, and the declared Documentation Subcomponent
+packages the verified stage when selected.
 
-Full build-plugin qualification of documentation omission requires separately
-owned sbt-cozy task wiring that can avoid evaluating `Compile / doc` when
-Documentation is omitted. Enabled publication also needs explicit wiring from
-the already declared Documentation child identity and composition to the child
-producer, followed by the existing parent/child release packaging. The current
-`CozySbtBridge.packageCar` does not pass a composition input. This is remaining
-producer integration for `p86-scala-doc-separate-archives`; it is not a change
-to the Component identity or resource resolver. CNCF Phase 112 owns consumer
-and runtime-activation qualification. No sbt-cozy or CNCF changes, local
-publication, shared CLI update or remote effect are included in S86.1's five
-owned files.
+The sbt-cozy delivery passed Compile, both focused integration tests and
+independent review. The existing dependency Session formally returned
+`org.goldenport:sbt-cozy:0.1.18-SNAPSHOT` from the Phase-private repository.
+Cozy verified the JAR and POM SHA-256 digests against the publication record
+and recorded adoption of those artifacts.
