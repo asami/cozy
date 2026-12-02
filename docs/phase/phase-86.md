@@ -17,7 +17,7 @@ Preserve model and Component implementation meaning in Scala source ScalaDoc and
 3. Do not invent prose merely to satisfy comment coverage. Do not emit comments that only restate syntax or implementation steps.
 4. Keep CML authoritative: generated ScalaDoc is a projection and must be regenerated from model meaning rather than edited as a second source of truth.
 5. Retain the useful existing public ScalaDoc generation/staging contract from the Component Scaladoc Projection.
-6. Align packaging so the normal release destination for ScalaDoc is Documentation Subcomponent content associated with the same parent Component release. Avoid a new ScalaDoc-specific artifact identity/resolver.
+6. Keep generated ScalaDoc out of the primary Component CAR, in every packaging mode, even when documentation publication is enabled. If ScalaDoc is needed, publish it only as a matching Documentation Subcomponent associated with the same parent Component release. Use the existing Subcomponent identity and resolver; do not add a ScalaDoc-specific artifact identity or resolver.
 7. Keep public ScalaDoc free of private/source-page disclosure according to the existing projection policy.
 8. Provide representative generated Component/Service/Operation/domain types with useful ScalaDoc and verify that ordinary ScalaDoc HTML preserves it.
 
@@ -27,7 +27,7 @@ Cozy-generated code cannot own hand-written Component documentation, but generat
 
 ## Acceptance
 
-A representative CML model produces Scala source whose important generated API carries deterministic semantic ScalaDoc. Ordinary ScalaDoc generation renders that meaning, and the resulting documentation is packageable as the matching Documentation Subcomponent consumed by CNCF Phase 112.
+A representative CML model produces Scala source whose important generated API carries deterministic semantic ScalaDoc. Ordinary ScalaDoc generation renders that meaning. Inspect the produced archives: the primary Component CAR contains no generated ScalaDoc payload (HTML, index/search assets or bundled ScalaDoc archive), with or without documentation publication. When enabled, the matching Documentation Subcomponent alone contains the ScalaDoc index and linked assets and is consumable by CNCF Phase 112. With documentation omitted, the primary CAR still builds and runs without it.
 
 ## Non-goals
 

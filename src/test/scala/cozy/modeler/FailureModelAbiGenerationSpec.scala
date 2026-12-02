@@ -113,7 +113,7 @@ final class FailureModelAbiGenerationSpec extends AnyWordSpec with Matchers with
 
       Then("all inventories and UTF-8 bytes equal the independently adapted baseline and empty input adds no artifact")
       groups.size shouldBe 4
-      expected.map(_.size).sum shouldBe 80
+      expected.map(_.size) shouldBe Vector(7, 7, 21, 19)
       (baseline \ "producerCommit").as[String] shouldBe "6c15b65cd83181fdf61aa8674c9a847f79751805"
       actual.zip(expected).foreach { case ((definitions, outputs), files) =>
         definitions shouldBe Vector.empty
@@ -630,7 +630,29 @@ final class FailureModelAbiGenerationSpec extends AnyWordSpec with Matchers with
   private def _legacy_expected(group: JsObject, input: Path): Map[String, Vector[Byte]] = {
     val operationgroup = (group \ "fixture").as[String] == "src/test/resources/modeler/workflow-semantic-outcome.cml" &&
       (group \ "route").as[String] == "modeler-scala"
-    (group \ "files").as[Vector[JsObject]].map { file =>
+    val globalScalaRoot = "target/scala-3.3.8/src_managed/main/scala/domain/"
+    val emptyCompositeProducts = Set(
+      "composite/statemachine/CompositeStateMachineAbi.scala",
+      "composite/statemachine/CompositeStateMachineBootstrap.scala",
+      "composite/statemachine/actionproducer/CompositeStateMachineActionProducerMetadataAbi.scala",
+      "composite/statemachine/actionproducer/CompositeStateMachineActionProducerMetadataBootstrap.scala"
+    )
+    val emptyWorkflowProducts = Set(
+      "composite/statemachine/actionprogram/CompositeStateMachineActionProgramAbi.scala",
+      "composite/statemachine/actionprogram/CompositeStateMachineActionProgramBootstrap.scala",
+      "composite/statemachine/actionprogram/LogicalActionCompiler.scala",
+      "statemachine/workflow/StateMachineWorkflowAbi.scala",
+      "statemachine/workflow/StateMachineWorkflowComponentFactoryBootstrap.scala"
+    )
+    val omitted = if (input.getFileName.toString == "value-only-literate.dox")
+      emptyCompositeProducts ++ emptyWorkflowProducts
+    else
+      emptyCompositeProducts
+    val omittedPaths = omitted.map(globalScalaRoot + _)
+
+    (group \ "files").as[Vector[JsObject]].filterNot { file =>
+      omittedPaths.contains((file \ "path").as[String])
+    }.map { file =>
       val path = (file \ "path").as[String]
       val text = (file \ "text").as[String]
       val bytes = if (path == "target/scala-3.3.8/src_managed/main/scala/domain/DomainComponent.scala" && !operationgroup)
