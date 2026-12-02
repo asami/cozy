@@ -24,7 +24,8 @@ import play.api.libs.json.{JsArray, JsBoolean, JsObject, JsString, JsValue, Json
  *
  * @since   Aug. 20, 2026
  *  version Aug. 21, 2026
- * @version Oct. 10, 2026
+ *  version Oct. 10, 2026
+ * @version Nov. 28, 2026
  * @author  ASAMI, Tomoharu
  */
 private[cozy] object SubcomponentReleasePackaging {
@@ -50,7 +51,8 @@ private[cozy] object SubcomponentReleasePackaging {
     required: Boolean,
     role: String,
     technology: String,
-    logicalresource: String
+    logicalresource: String,
+    logicalpath: String
   )
   private final case class Composition(
     bytes: Array[Byte],
@@ -102,6 +104,28 @@ private[cozy] object SubcomponentReleasePackaging {
     spec.Parameter.propertyFileOption("release"),
     spec.Parameter.property("published-at")
   )
+
+  /** Select an existing Documentation child while it is being built, before
+   * release packaging admits its independently completed CAR bytes.
+   */
+  def documentationPayloadRoot(
+    composition: Path,
+    coordinate: CozyComponentReleaseCoordinateCodec.Coordinate
+  ): String = {
+    val declared = _read_composition(composition)
+    val member = declared.members.find(_.role == "Documentation").getOrElse(
+      RAISE.invalidArgumentFault("ScalaDoc packaging requires a declared Documentation member")
+    )
+    CozyComponentReleaseCoordinateCodec.requireExact(member.coordinate, coordinate, "Documentation child")
+    CozyComponentReleaseCoordinateCodec.requireProjection(
+      declared.parent.coordinate.version, coordinate.version, "version", "Documentation parent release")
+    if (member.technology != "CAR")
+      RAISE.invalidArgumentFault("Documentation member must use CAR implementationTechnology")
+    if (member.logicalpath.split('/').last != "index.html")
+      RAISE.invalidArgumentFault("Documentation logicalPath must select index.html in its declared resource directory")
+    val directory = member.logicalpath.stripSuffix("index.html").stripSuffix("/")
+    if (directory.isEmpty) "payload" else "payload/" + directory
+  }
 
   def packageRelease(args: List[String]): Unit = {
     val request = _package_request(args)
@@ -323,7 +347,8 @@ private[cozy] object SubcomponentReleasePackaging {
     val technology = _composition_text(value, "implementationTechnology", source)
     val logicalresource = _composition_text(value, "logicalResource", source)
     _absolute_uri(logicalresource, s"$source logicalResource")
-    _safe_relative_path(_composition_text(value, "logicalPath", source), s"$source logicalPath")
+    val logicalpath = _composition_text(value, "logicalPath", source)
+    _safe_relative_path(logicalpath, s"$source logicalPath")
     _read_composition_car(
       _required_object(value, "subcomponentCar", source),
       coordinate,
@@ -340,7 +365,7 @@ private[cozy] object SubcomponentReleasePackaging {
     _read_single_text(_required_object(value, "license", source), "spdx", s"$source license")
     _read_single_text(_required_object(value, "media", source), "type", s"$source media")
     _read_single_text(_required_object(value, "profile", source), "id", s"$source profile")
-    CompositionMember(coordinate, required, role, technology, logicalresource)
+    CompositionMember(coordinate, required, role, technology, logicalresource, logicalpath)
   }
 
   private def _composition_coordinate(value: JsObject, source: String): CozyComponentReleaseCoordinateCodec.Coordinate = {
