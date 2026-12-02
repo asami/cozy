@@ -14,7 +14,8 @@ import org.goldenport.record.v2.{CFormat, CMaxLength, CMinLength, CRegex}
 
 /*
  * @since   Jun. 23, 2026
- * @version Jul. 23, 2026
+ *  version Jul. 23, 2026
+ * @version Dec.  2, 2026
  * @author  ASAMI, Tomoharu
  */
 class ModelerServiceOperationSpec extends AnyWordSpec with Matchers with GivenWhenThen with ModelerSpecSupport {
@@ -712,11 +713,23 @@ class ModelerServiceOperationSpec extends AnyWordSpec with Matchers with GivenWh
         content should include ("""ServiceDefinition.Specification.Builder("address").""")
         content should include ("""def useCaseRecords: Vector[Record] =""")
         content should include (""""name" -> "postal_lookup""")
-        content should include ("""// Address service for postal address support.Provides help-visible metadata for CNCF projections.""")
+        content should include (s"""  /**
+   * <pre>Address service for postal address support.Provides help-visible metadata for CNCF projections.
+   *${" "}
+   * Use cases:
+   * - postal_lookup: Look up an address from a postal code.</pre>
+   */
+  object AddressService extends ServiceDefinition {""")
+        content should include (""".summary("Address service for postal address support.").description("Address service for postal address support.Provides help-visible metadata for CNCF projections.\n\nUse cases:\n- postal_lookup: Look up an address from a postal code.").""")
         content should include ("""Use cases:""")
         content should include ("""postal_lookup: Look up an address from a postal code.""")
         content should include ("""OperationDefinition.Specification.Builder("lookupAddress").""")
-        content should include ("""// Look up an address by postal code.Returns a normalized address representation.""")
+        content should include (s"""    /**
+     * <pre>Look up an address by postal code.Returns a normalized address representation.</pre>
+     */
+${" "}
+    object LookupAddressOperation extends OperationDefinition {""")
+        content should include ("""content = org.goldenport.value.BaseContent.Builder("lookupAddress").summary("Look up an address by postal code.").description("Look up an address by postal code.Returns a normalized address representation."),""")
       }
 
       "modeler-scala emits operationDefinitions from SERVICE scoped operation contract" in {
