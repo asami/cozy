@@ -1,5 +1,9 @@
 # docs/phase
 
+## CML generation for AI response contracts — planned — 2026-12-05
+
+[Phase 95](phase-95.md) / [checklist](phase-95-checklist.md) delivers the generator consumed by sm-workflow Phase 31 after the March 10 demo. Its execution slot is open.
+
 ## Shared bibliography and PDF references — planned — 2026-11-20
 
 [Phase 94](phase-94.md) / [checklist](phase-94-checklist.md) plans shared bibliography definitions across Document Projects and numbered, document-local references in Japanese and English article PDFs. It retains SmartDox's existing `bib:[key]` syntax. Implementation is unstarted and all checklist items are OPEN.
