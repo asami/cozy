@@ -35,8 +35,9 @@ import scala.collection.mutable
 
 
 /*
- * @since Aug. 14, 2026
- * @version Oct. 19, 2026
+ * @since   Aug. 14, 2026
+ *  version Oct. 19, 2026
+ * @version Dec.  2, 2026
  * @author ASAMI, Tomoharu
  */
 private[modeler] final class ModelTypeProjector(val context: ModelBuildContext) {
@@ -303,7 +304,8 @@ private[modeler] final class ModelTypeProjector(val context: ModelBuildContext) 
       val constraints: List[MConstraint] = p.domain.constraints.map(RConstraint).toList
       val typeconstraints: List[MConstraint] = _attribute_type_constraints(p).map(RConstraint).toList
       val readonly = false
-      val description = Description.empty
+      val description = p.descriptionText.map(_.trim).filter(_.nonEmpty).
+        map(text => Description.name(p.name, Dox.text(text))).getOrElse(Description.empty)
       MAttribute(designation, atype, multiplicity, constraints, Some(column), readonly, p.derived, web = web, description = description, confidentiality = p.confidentiality, typeConstraints = typeconstraints)
     }
 

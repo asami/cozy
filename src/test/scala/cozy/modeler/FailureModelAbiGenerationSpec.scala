@@ -15,7 +15,8 @@ import play.api.libs.json.{JsArray, JsNull, JsNumber, JsObject, JsString, JsValu
 
 /*
  * @since   Oct.  3, 2026
- * @version Oct. 19, 2026
+ *  version Oct. 19, 2026
+ * @version Dec.  2, 2026
  * @author  ASAMI, Tomoharu
  */
 final class FailureModelAbiGenerationSpec extends AnyWordSpec with Matchers with GivenWhenThen {
@@ -37,6 +38,18 @@ final class FailureModelAbiGenerationSpec extends AnyWordSpec with Matchers with
   private val _probe_path = s"${_root}/FailureModelConsumerProbe.scala"
   private val _json_path = "target/cozy/failure-model.json"
   private val _workflow_root = "target/scala-3.3.8/src_managed/main/scala/domain/statemachine/workflow"
+  private val _plain_string_value_names = Map(
+    "target/scala-3.3.8/src_managed/main/scala/domain/value/CountryCode.scala" -> "CountryCode",
+    "target/scala-3.3.8/src_managed/main/scala/domain/value/ReviewContext.scala" -> "ReviewContext")
+  private lazy val _historical_value_sources = {
+    val baseline = Json.parse(Files.readString(_resources.resolve("failure-model-legacy-baseline.json")))
+    val files = (baseline \ "groups").as[Vector[JsObject]].flatMap(group => (group \ "files").as[Vector[JsObject]])
+    _plain_string_value_names.keys.map { path =>
+      val sources = files.filter(file => (file \ "path").as[String] == path).map(file => (file \ "text").as[String]).distinct
+      require(sources.size == 1, s"Expected one immutable historical value source for $path")
+      path -> sources.head
+    }.toMap
+  }
   private val _escaped = "quote\"slash\\line\nreturn\rtab\tback\bform\fcontrol\u0000\u0001\u0085審査😀\u2028\u2029"
 
   "Failure Model generated development ABI" should {
@@ -113,12 +126,19 @@ final class FailureModelAbiGenerationSpec extends AnyWordSpec with Matchers with
 
       Then("all inventories and UTF-8 bytes equal the independently adapted baseline and empty input adds no artifact")
       groups.size shouldBe 4
-      expected.map(_.size).sum shouldBe 80
+      groups.map(group => (group \ "files").as[Vector[JsObject]].size) shouldBe Vector(16, 16, 25, 23)
+      groups.map(group => (group \ "files").as[Vector[JsObject]].size).sum shouldBe 80
+      groups.map(_suppressed_empty_paths(_).size) shouldBe Vector(9, 9, 4, 4)
+      expected.map(_.size) shouldBe Vector(7, 7, 21, 19)
+      expected.map(_.size).sum shouldBe 54
       (baseline \ "producerCommit").as[String] shouldBe "6c15b65cd83181fdf61aa8674c9a847f79751805"
       actual.zip(expected).foreach { case ((definitions, outputs), files) =>
         definitions shouldBe Vector.empty
         outputs.foreach { bytes =>
           bytes.keySet shouldBe files.keySet
+          Set("target/cozy/cml-action-producer-metadata.json", "target/cozy/cml-logical-action-program.json",
+            "target/cozy/composite-statemachine-projection.json", "target/cozy/statemachine-workflow-abi.json")
+            .foreach(path => bytes.keySet should contain(path))
           bytes.foreach { case (path, actual) =>
             val projected = if (_cozy_strict_path(path)) _without_strict_import(actual, path) else actual
             if (projected != files(path)) println(s"Historical output mismatch: $path (actual ${projected.size} bytes, expected ${files(path).size} bytes)")
@@ -273,7 +293,9 @@ final class FailureModelAbiGenerationSpec extends AnyWordSpec with Matchers with
           val source = (metadata \ "source").as[JsObject]
           val boundmetadata = metadata + ("source" -> ((source - "sha256") + ("path" -> JsString(input.toAbsolutePath.normalize().toString))))
           Json.parse(expected(metadatapath).toArray) shouldBe boundmetadata
-          expected.keySet shouldBe original.keySet
+          val suppressed = _suppressed_empty_paths(group)
+          suppressed.subsetOf(original.keySet) shouldBe true
+          expected.keySet shouldBe original.keySet.diff(suppressed)
           val componentchanged = fixture == "src/test/resources/modeler/workflow-semantic-outcome.cml" &&
             (group \ "route").as[String] == "modeler-scala"
           val amendedvaluepaths = original.keySet.intersect(valuepaths)
@@ -283,7 +305,7 @@ final class FailureModelAbiGenerationSpec extends AnyWordSpec with Matchers with
           amendedreaderpaths shouldBe (if (index == 2) readerpaths else Set.empty[String])
           componentchanged shouldBe (index == 2)
           val changedpaths = metadatapaths ++ amendedpaths ++ (if (componentchanged) Set(componentpath) else Set.empty[String])
-          original.filterNot { case (path, _) => changedpaths.contains(path) }.foreach { case (path, bytes) =>
+          original.filterNot { case (path, _) => changedpaths.contains(path) || suppressed.contains(path) }.foreach { case (path, bytes) =>
             expected(path) shouldBe _current_conversion_delegates(path, new String(bytes.toArray, UTF_8)).getBytes(UTF_8).toVector
           }
           amendedpaths.foreach { path =>
@@ -302,7 +324,7 @@ final class FailureModelAbiGenerationSpec extends AnyWordSpec with Matchers with
 """)
               }
             else readers
-            expected(path) shouldBe _value_reader_braces(path, declared).getBytes(UTF_8).toVector
+            expected(path) shouldBe _plain_string_value_layout(path, _value_reader_braces(path, declared)).getBytes(UTF_8).toVector
           }
           if (componentchanged) {
             val component = new String(expected(componentpath).toArray, UTF_8)
@@ -549,23 +571,51 @@ final class FailureModelAbiGenerationSpec extends AnyWordSpec with Matchers with
     }
     _value_reader_braces(path, amended)
   }
-  // SimpleModeler strict output adds braces to these two historical given bodies.
+  // Source-selected SimpleModeler 365814a adds braces to these exact given bodies.
+  // The later selected 8c96cfe/1.1.28 producer retains that behavior.
   private def _value_reader_braces(path: String, text: String): String = {
-    val names = Map(
-      "target/scala-3.3.8/src_managed/main/scala/domain/value/CountryCode.scala" -> "CountryCode",
-      "target/scala-3.3.8/src_managed/main/scala/domain/value/ReviewContext.scala" -> "ReviewContext")
-    val active = org.simplemodeling.cozy.BuildInfo.simpleModelerVersion == "1.1.27-SNAPSHOT"
-    names.get(path).filter(_ => active).fold(text) { name =>
+    _plain_string_value_names.get(path).fold(text) { name =>
       val opening = s"  given org.goldenport.convert.ValueReader[$name] with\n"
       val closing = "\n \n  private def _record_get_as_c[A]("
-      def once(source: String, before: String, after: String): String = {
+      def _once_(source: String, before: String, after: String): String = {
         val index = source.indexOf(before)
         require(index >= 0 && index == source.lastIndexOf(before), s"Expected one ValueReader brace anchor in $path")
         source.take(index) + after + source.drop(index + before.length)
       }
-      once(once(text, opening, opening.stripSuffix("\n") + " {\n"), closing, "\n  }\n \n  private def _record_get_as_c[A](")
+      _once_(_once_(text, opening, opening.stripSuffix("\n") + " {\n"), closing, "\n  }\n \n  private def _record_get_as_c[A](")
     }
   }
+  // Independently render only df7d8b5's plain-String shape, inherited by the
+  // selected 8c96cfe producer. Every removed block comes from the immutable
+  // historical source plus its separately tested reader amendment, never output.
+  private def _plain_string_value_replacements(path: String): Vector[(String, String, String)] = {
+    val name = _plain_string_value_names(path)
+    val reference = _legacy_reader_projection(path, _historical_value_sources(path))
+    def _span_(start: String, end: String): String = {
+      val first = reference.indexOf(start)
+      val last = reference.indexOf(end)
+      require(first >= 0 && first == reference.lastIndexOf(start) && last > first && last == reference.lastIndexOf(end),
+        s"Expected unique historical layout boundaries for $path: $start / $end")
+      reference.substring(first, last)
+    }
+    val imports = _span_("import scala.language.strictEquality\n", "\n \ncase class ")
+    val minimalimports = Vector("import scala.language.strictEquality", "import cats.*", "import io.circe.Codec",
+      "import org.goldenport.Consequence", "import org.goldenport.record.Record").mkString("\n")
+    val valuehelpers = _span_("  private def _to_data_store_value(", s"}\n \nobject $name {")
+    val readerhelpers = _span_("  private def _record_get_update_set_null[A](", "  case class Builder(")
+    Vector(("imports", imports, minimalimports),
+      ("companion-self-import", s"  import $name.*\n", ""),
+      ("unused-value-helpers", valuehelpers, ""),
+      ("unused-reader-helpers", readerhelpers, " \n"))
+  }
+  private def _plain_string_value_layout(path: String, text: String): String =
+    if (!_plain_string_value_names.contains(path)) text
+    else _plain_string_value_replacements(path).foldLeft(text) { case (current, (symbol, before, after)) =>
+      val index = current.indexOf(before)
+      require(before.nonEmpty && index >= 0 && index == current.lastIndexOf(before),
+        s"Expected exactly one historical plain String layout anchor for $path: $symbol")
+      current.take(index) + after + current.drop(index + before.length)
+    }
   private def _legacy_expected_bytes(path: String, text: String, source: Path): Vector[Byte] = {
     val expected = path match {
       case "target/cozy/model-metadata.json" =>
@@ -592,7 +642,7 @@ final class FailureModelAbiGenerationSpec extends AnyWordSpec with Matchers with
         }
       case _ => text
     }
-    _legacy_reader_projection(path, expected).getBytes(UTF_8).toVector
+    _plain_string_value_layout(path, _legacy_reader_projection(path, expected)).getBytes(UTF_8).toVector
   }
   // Fixed expected-source adaptations from SimpleModeler 52aea03, never from generated output.
   // Only these four historical products contain the superseded private conversion helpers.
@@ -630,7 +680,10 @@ final class FailureModelAbiGenerationSpec extends AnyWordSpec with Matchers with
   private def _legacy_expected(group: JsObject, input: Path): Map[String, Vector[Byte]] = {
     val operationgroup = (group \ "fixture").as[String] == "src/test/resources/modeler/workflow-semantic-outcome.cml" &&
       (group \ "route").as[String] == "modeler-scala"
-    (group \ "files").as[Vector[JsObject]].map { file =>
+    val files = (group \ "files").as[Vector[JsObject]]
+    val suppressed = _suppressed_empty_paths(group)
+    require(suppressed.subsetOf(files.map(file => (file \ "path").as[String]).toSet), "Suppressed historical paths must exist")
+    files.filterNot(file => suppressed.contains((file \ "path").as[String])).map { file =>
       val path = (file \ "path").as[String]
       val text = (file \ "text").as[String]
       val bytes = if (path == "target/scala-3.3.8/src_managed/main/scala/domain/DomainComponent.scala" && !operationgroup)
@@ -640,11 +693,33 @@ final class FailureModelAbiGenerationSpec extends AnyWordSpec with Matchers with
       path -> bytes
     }.toMap
   }
+  // Cozy 78d9ce0 omits only realms with no definitions. These two fixture
+  // families have no composites; the Workflow family still has action programs.
+  private def _suppressed_empty_paths(group: JsObject): Set[String] = {
+    val fixture = (group \ "fixture").as[String]
+    val route = (group \ "route").as[String]
+    require(Set("modeler-scala", "modeler-scala-value").contains(route), s"Unexpected historical route: $route")
+    require(Set("src/test/resources/modeler/value-only-literate.dox",
+      "src/test/resources/modeler/workflow-semantic-outcome.cml").contains(fixture), s"Unexpected historical fixture: $fixture")
+    val composite = "target/scala-3.3.8/src_managed/main/scala/domain/composite/statemachine/"
+    val emptycomposites = Set(
+      composite + "CompositeStateMachineAbi.scala",
+      composite + "CompositeStateMachineBootstrap.scala",
+      composite + "actionproducer/CompositeStateMachineActionProducerMetadataAbi.scala",
+      composite + "actionproducer/CompositeStateMachineActionProducerMetadataBootstrap.scala")
+    if (fixture == "src/test/resources/modeler/value-only-literate.dox") emptycomposites ++ Set(
+      composite + "actionprogram/CompositeStateMachineActionProgramAbi.scala",
+      composite + "actionprogram/CompositeStateMachineActionProgramBootstrap.scala",
+      composite + "actionprogram/LogicalActionCompiler.scala",
+      _workflow_root + "/StateMachineWorkflowAbi.scala",
+      _workflow_root + "/StateMachineWorkflowComponentFactoryBootstrap.scala")
+    else emptycomposites
+  }
   private def _legacy_text(fixture: String, route: String, path: String): String = {
     val groups = (Json.parse(Files.readString(_resources.resolve("failure-model-legacy-baseline.json"))) \ "groups").as[Vector[JsObject]]
     val group = groups.find(g => (g \ "fixture").as[String].endsWith("/" + fixture) && (g \ "route").as[String] == route).get
     val text = (group \ "files").as[Vector[JsObject]].find(f => (f \ "path").as[String] == path).map(f => (f \ "text").as[String]).get
-    _legacy_reader_projection(path, text)
+    _plain_string_value_layout(path, _legacy_reader_projection(path, text))
   }
   private def _mixed_source(original: String): String = {
     val defaults = Files.readString(_resources.resolve("failure-model.cml")).split("# COMPONENT", 2).head

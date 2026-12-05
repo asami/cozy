@@ -1,8 +1,12 @@
 # docs/phase
 
+## CML generation for AI response contracts — planned — 2026-12-05
+
+[Phase 95](phase-95.md) / [checklist](phase-95-checklist.md) delivers the generator consumed by sm-workflow Phase 31 after the March 10 demo. Its execution slot is open.
+
 ## Logic tree overview and node details — planned — 2026-11-25
 
-[Phase 95](phase-95.md) / [checklist](phase-95-checklist.md), DEV-044: ロジックツリーの初期画面で親子関係を木として示し、論点を選ぶと詳細カードを開く。実装は未着手。
+[Phase 96](phase-96.md) / [checklist](phase-96-checklist.md), DEV-044: ロジックツリーの初期画面で親子関係を木として示し、論点を選ぶと詳細カードを開く。実装は未着手。
 
 ## Shared bibliography and PDF references — planned — 2026-11-20
 

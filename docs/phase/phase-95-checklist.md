@@ -1,31 +1,21 @@
-# Phase 95 Checklist — Logic Tree Overview and Node Details
+# Phase 95 Checklist — Generate AI Response Schemas from CML Values
 
 status=planned
 execution_started=false
 
-## P95-01 — 表示と操作の契約
+Plan: [Phase 95](phase-95.md)
 
-- [ ] 現行のv2 overview、節一覧、カードへのアンカー、Document確認HTMLとの表示の違いを実出力で確認する。
-- [ ] 木の初期表示、選択状態、カード表示、直接リンク、フォーカスの扱いをdesignとspecに確定する。
-- [ ] Coreの親子、兄弟順、Reading Flow、論理関係、親の主張への参照を表示上区別する。
-- [ ] 二つ以上の親に分岐し、孫の論点を含む日英の受入入力を選ぶ。
+## P95-01 — Model the response variants
 
-## P95-02 — 親子関係が分かる木
+- [ ] Map review verdict, evidence request and repair fixtures to existing CML features. Record any required language change with its motivating fixture.
 
-- [ ] 最初に開いた画面で、根、親、子、兄弟の位置をたどれることを確認する。
-- [ ] CoreのStep包含と兄弟順が表示に一致し、各論点に対応するノードが1つあることを確認する。
-- [ ] 木のラベルと主要な案内が入力ロケールで読めることを確認する。
+## P95-02 — Generate values and schemas
 
-## P95-03 — 論点選択と詳細カード
+- [ ] Generate the Scala value type, standard JSON Schema and separate target-specific AI schema artifacts from the same model, covering required, optional, repeated, enumerated and variant-specific fields.
+- [ ] Verify the OpenAI strict JSON Schema fixture has an object root, exhaustive required lists and closed objects at every level. Round-trip a nullable field and report an unrepresentable CML shape before dispatch.
+- [ ] Supply the target-specific AI schema fixture directly to the structured-output request builder and verify that the outgoing schema is structurally equal to the fixture.
 
-- [ ] 親、子、別の枝の論点を選ぶと、選択した論点のカードに切り替わり、木上の選択位置が分かる。
-- [ ] カードから、問い、主張、説明パターン、背景・根拠・条件、親の主張との対応を、定義がある範囲で確認できる。
-- [ ] ポインタとキーボードで選択、移動、木への復帰ができる。直接リンクで対象論点を開ける。
-- [ ] 表示中の論点を切り替えても、Core上の包含、Reading Flow、論理関係の意味が保たれる。
+## P95-03 — Qualify and deliver
 
-## P95-04 — 統合受入
-
-- [ ] 正規CLIで日英の自己完結HTMLを生成し、オフラインで開いて木とカードを操作する。
-- [ ] 深い階層、長い見出し、狭い画面で、現在の位置と選択した論点を確認できる。
-- [ ] 既存v1と文書構成確認HTMLの回帰仕様、v2の参照検査、既存CLIの互換性を確認する。
-- [ ] 実行可能な仕様と実HTMLの確認結果を記録し、Phase検証とレビューで受入を確定する。
+- [ ] Compile and decode the generated values and validate the domain fixtures against the standard schema. Exercise a target-specific wire representation and verify its decoded value against the same domain fixture. Verify regeneration after changing the model.
+- [ ] Give the Phase 31 consumer the tested generator revision and usable artifact, reproduction command, fixture inputs, generated outputs and qualification results.

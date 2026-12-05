@@ -6,6 +6,7 @@ import org.simplemodeling.SimpleModeler.Context
 import org.simplemodeling.SimpleModeler.transformer.maker.PContext
 import org.simplemodeling.SimpleModeler.transformers.Scala3RealmTransformer
 import org.simplemodeling.SimpleModeler.generator.componentapi.ComponentApiContractMetadata
+import org.simplemodeling.SimpleModeler.generator.scala.model.ScalaModel
 import org.goldenport.sexpr._
 import org.goldenport.cli.Environment
 import org.goldenport.realm.Realm
@@ -14,7 +15,8 @@ import org.goldenport.realm.Realm
  * @since   May.  5, 2025
  *  version Jul. 12, 2026
  *  version Sep. 28, 2026
- * @version Oct. 19, 2026
+ *  version Oct. 19, 2026
+ * @version Dec.  2, 2026
  * @author  ASAMI, Tomoharu
  */
 class ScalaGenerator(
@@ -31,7 +33,7 @@ class ScalaGenerator(
     val config = Config.create(environment)
     val context = new Context(environment, config)
     val pcontext = new PContext(context)
-    new Scala3RealmTransformer(pcontext)
+    new Scala3RealmTransformer(pcontext, ScalaModel.DocumentationMode.SemanticScaladoc)
   }
 
   def generate(p: MPackage): STree = {
@@ -50,9 +52,7 @@ class ScalaGenerator(
   }
 
   private def _generate_cncf(realm: Realm): STree = {
-    val compositestatemachines = CompositeStateMachineScalaGenerator.generate(compositeStateMachines)
     val projectionmetadata = CompositeStateMachineProjectionMetadata.canonicalJson(compositeStateMachines)
-    val actionproducermetadata = CompositeStateMachineActionProducerMetadata.generate(compositeStateMachines)
     val actionproducermetadatajson = CompositeStateMachineActionProducerMetadata.canonicalJson(compositeStateMachines)
     val actionprogramdefinitions = compositeStateMachines ++ workflows.map(_.compositeStateMachine)
     val corec3 = sys.props.get("cozy.generation.logical-action-membership") match {
@@ -60,9 +60,7 @@ class ScalaGenerator(
       case Some("core-c3") => true
       case Some(value) => throw new IllegalArgumentException(s"Unsupported cozy.generation.logical-action-membership: $value")
     }
-    val actionprogram = CompositeStateMachineActionProgram.generate(actionprogramdefinitions, corec3)
     val actionprogramjson = CompositeStateMachineActionProgram.canonicalJson(actionprogramdefinitions)
-    val statemachineworkflowabi = StateMachineWorkflowAbiGenerator.generate(workflows)
     val statemachineworkflowabijson = StateMachineWorkflowAbiGenerator.canonicalJson(workflows)
     val hasprovidedapi = StateMachineProvidedApiAbiGenerator.hasProvidedOperations(workflows)
     val providedapiabi = if (hasprovidedapi) Some(StateMachineProvidedApiAbiGenerator.generate(workflows)) else None
@@ -93,7 +91,17 @@ class ScalaGenerator(
     }
     if (!metadata.isEmpty)
       builder.set("target/cozy/component-api-model.json", metadata.toCanonicalJson)
-    val generatedrealm = realm + compositestatemachines + actionproducermetadata + actionprogram + statemachineworkflowabi + builder.build()
+    val withcomposites = if (compositeStateMachines.nonEmpty)
+      realm + CompositeStateMachineScalaGenerator.generate(compositeStateMachines) +
+        CompositeStateMachineActionProducerMetadata.generate(compositeStateMachines)
+    else realm
+    val withactionprogram = if (actionprogramdefinitions.nonEmpty)
+      withcomposites + CompositeStateMachineActionProgram.generate(actionprogramdefinitions, corec3)
+    else withcomposites
+    val withworkflows = if (workflows.nonEmpty)
+      withactionprogram + StateMachineWorkflowAbiGenerator.generate(workflows)
+    else withactionprogram
+    val generatedrealm = withworkflows + builder.build()
     val withcandidateadmission = candidateadmissionproducerabi.fold(generatedrealm)(generatedrealm + _)
     val withprovidedapi = providedapiabi.fold(withcandidateadmission)(withcandidateadmission + _)
     val withfailuremodel = if (failureModels.isEmpty) withprovidedapi else withprovidedapi + FailureModelAbiGenerator.generate(failureModels)

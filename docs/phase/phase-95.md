@@ -1,33 +1,30 @@
-# Phase 95 — Logic Tree Overview and Node Details
+# Phase 95 — Generate AI Response Schemas from CML Values
 
 status=planned
 execution_started=false
 
-Planned: 2026-11-25
-Purpose: 論点の親子関係を最初に木で確認し、選んだ論点の問い・主張・根拠へ進めるようにする。
+Planned: 2026-12-05
+
 Progress: [Phase 95 checklist](phase-95-checklist.md)
-Proposal: [表示と操作の検討案](../notes/logic-tree-overview-and-node-details.md)
-Origin: [2026-11-25の来歴レポート確認](../journal/2026/11/2026-11-25-logic-tree-display-improvement-plan.md)
-Strategy: [DEV-044](../strategy/cozy-development-strategy.md#9-development-item-status)
-Dependencies: [Phase 58](phase-58.md), [Phase 91](phase-91.md)
 
-## 到達点
+Consumer: sm-workflow Phase 31. Schedule the producer delivery before Phase 31 adopts the generator, outside the March 10 demo work.
 
-利用者は、ロジックツリーを開いてすぐに、親の論点と、その下にある子・兄弟の論点を見渡せる。論点を選ぶと、その論点の詳細カードが開き、木を参照しながら問い、主張、説明パターン、根拠や条件、その論点が説明する親の主張を確認できる。
+## Goal
 
-## 作業範囲
-
-- 対象は `cozy document-project logic-tree render --kind overview` の再帰Core v2表示。CoreのStep包含と順序を使って木を組み立て、日本語・英語の表示定義から論点名を表示する。
-- 初期表示は木を中心とする。論点の選択後は、選択中の位置と詳細カードを対応付け、木に戻って隣の論点や親を選べるようにする。
-- 木の分岐にはStepの包含を使う。Reading Flow、論点内の論理関係、子が説明する親の主張は、既存の意味を保った詳細として確認できるようにする。
-- 現行のCLI、再帰Core、Format、Documentとの対応契約を引き継ぐ。v1の既存出力と文書構成確認HTMLは回帰確認の対象とする。
-- Phase 94は独立した共有書誌計画とする。Phase番号は実行優先順位を定めない。
+Generate a Scala value object, a provider-independent standard JSON Schema, and a separate AI response schema for each supported target from the same CML definition through the ordinary Cozy generation command. Use the [CML Value contract](../spec/cml-value-datatype-contract.md) as the starting point.
 
 ## Planned Steps
 
-1. P95-01 — 現行の節一覧と詳細カード、参照リンクを確認する。木の初期表示、選択とフォーカス、直接リンク、詳細カードで保持する情報の設計を `docs/design`、表示・操作の契約を `docs/spec` に確定する。
-2. P95-02 — Coreの包含から親子関係が一目で分かる木を生成し、ロジックツリーHTMLの主画面にする。
-3. P95-03 — 木の選択を詳細カードに結び付ける。選択位置、直接リンク、ポインタとキーボードでの操作を確認する。
-4. P95-04 — 深い分岐と兄弟論点を持つ日英の入力を使い、正規CLIによる実HTML、狭い画面での操作、既存表示との互換性を検証する。
+1. P95-01 — Model review verdicts, requests for missing evidence and repair proposals as fixtures. Map field presence, multiplicity, enumerations and variant-specific fields to existing CML constructs. Extend CML syntax or normalized metadata only for gaps demonstrated by those fixtures.
+2. P95-02 — Generate typed values and schemas from the normalized model. Specify how absent, null and empty collections are represented. Exercise the target provider dialect and identify unsupported shapes with the CML type and field before dispatch.
+3. P95-03 — Run the normal generator, compile the generated types and compare decoding with schema validation on the same valid and invalid records. Change a field or variant and regenerate the value type and both kinds of schema. Deliver the qualified generator revision and artifact, invocation, fixtures, outputs and test evidence to sm-workflow Phase 31.
 
-実装着手と受入状態は[チェックリスト](phase-95-checklist.md)で管理する。
+## Acceptance
+
+For OpenAI Structured Outputs, generate a formal JSON Schema using the supported strict subset. Reuse the domain schema body when it already conforms. Require an object root, list every declared property in `required`, and set `additionalProperties: false` on each object. Use a nullable wire value for an optional field only when its mapping preserves the CML meaning. Diagnose unrepresentable shapes during generation. Textus AI supplies the strict response-format envelope separately. See the [OpenAI Structured Outputs guide](https://developers.openai.com/api/docs/guides/structured-outputs/).
+
+The standard schema declares its JSON Schema dialect and describes the domain JSON representation for independent validation. Provider restrictions apply only to the AI artifact. Where a target needs a different wire representation, document the mapping and test that conversion preserves the domain value; reject unsupported mappings before dispatch.
+
+For each supported AI target, Cozy emits the JSON Schema object in the dialect accepted by that target's structured-output request. A consumer can load it and pass it as the response schema through Textus AI without rewriting fields, required lists or variants. Qualify this at request construction by comparing the outgoing schema object with the generated fixture. Textus AI owns the request envelope and transport.
+
+From a clean consumer fixture, the documented command reproduces all three artifact types. For each supported response variant, fixtures verify field presence and type, allowed enum values and variant selection. Cozy owns reusable modeling and generation. sm-workflow owns its application CML definitions, the applicable criteria of an issued request and formal review admission.

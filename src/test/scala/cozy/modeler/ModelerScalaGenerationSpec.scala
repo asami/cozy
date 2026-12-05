@@ -10,8 +10,10 @@ import org.scalatest.GivenWhenThen
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
 import org.goldenport.kaleidox.{Config => KaleidoxConfig, Model => KaleidoxModel}
+import org.goldenport.kaleidox.model.SchemaModel
 import org.goldenport.record.v2.{CFormat, CMaxLength, CMinLength, CRegex}
-import org.simplemodeling.model.{MNominalDataType, MStructuredDataType}
+import org.simplemodeling.model.{MNominalDataType, MObject, MStructuredDataType}
+import org.smartdox.Description
 import play.api.libs.json.Json
 
 /*
@@ -19,11 +21,82 @@ import play.api.libs.json.Json
  *  version Aug. 14, 2026
  *  version Sep. 19, 2026
  *  version Oct. 14, 2026
- * @version Oct. 19, 2026
+ *  version Oct. 19, 2026
+ * @version Dec.  2, 2026
  * @author  ASAMI, Tomoharu
  */
 final class ModelerScalaGenerationSpec extends AnyWordSpec with Matchers with GivenWhenThen with ModelerSpecSupport {
   "CML modeler Scala generation" should {
+    "preserve authored attribute descriptions at the model boundary" which {
+      "keeps entity and value documentation without changing their attribute shape" in {
+        Given("CML entity and value attributes with authored, blank or omitted descriptions")
+        def _source_(kind: String, description: Option[String]): String = {
+          val header = description.map(_ => " description |").getOrElse("")
+          val separator = description.map(_ => "-------------|").getOrElse("")
+          val authored = description.map(text => s" $text |").getOrElse("")
+          val blank = description.map(_ => "             |").getOrElse("")
+          s"""# $kind
+             |
+             |## CatalogEntry
+             |
+             |### ATTRIBUTE
+             |
+             || name  | type   | multiplicity |$header
+             ||-------+--------+--------------|$separator
+             || title | string | 1            |$authored
+             || note  | string | ?            |$blank
+             || tags  | string | *            |$blank
+             |""".stripMargin
+        }
+        def _object_(model: KaleidoxModel): MObject =
+          Modeler.ModelBuilder(model).build().elements.collectFirst {
+            case element: MObject if element.name == "CatalogEntry" => element
+          }.getOrElse(fail("CatalogEntry model is missing"))
+        val descriptions: Vector[(Option[String], Option[String])] = Vector(
+          None -> None,
+          Some("") -> None,
+          Some("   ") -> None,
+          Some("  Customer-visible catalog title.  ") -> Some("Customer-visible catalog title."),
+          Some("  Café title; retain @param and */ literally.  ") ->
+            Some("Café title; retain @param and */ literally.")
+        )
+
+        Vector("ENTITY", "VALUE").foreach { kind =>
+          val baseline = _object_(KaleidoxModel.parseWitoutLocation(
+            KaleidoxConfig.log.debug, _source_(kind, None)
+          ))
+          descriptions.foreach { case (authored, expected) =>
+            withClue(s"$kind description $authored: ") {
+              When("Kaleidox parses the CML and Cozy builds the semantic model")
+              val model = KaleidoxModel.parseWitoutLocation(KaleidoxConfig.log.debug, _source_(kind, authored))
+              val builder = Modeler.ModelBuilder(model)
+              val schema = if (kind == "ENTITY")
+                builder.entity.get("CatalogEntry").get.schemaClass
+              else
+                builder.value.get("CatalogEntry").get.schemaClass
+              val parsed = schema.slots.collect { case attribute: SchemaModel.Attribute => attribute }.toVector
+              val projected = _object_(model)
+
+              Then("only the authored field retains its semantic text and missing text stays absent")
+              parsed.map(_.name) shouldBe Vector("title", "note", "tags")
+              parsed.map(_.descriptionText) shouldBe Vector(expected, None, None)
+              projected.attributes.head.description.content.toText shouldBe expected.getOrElse("")
+              expected match {
+                case Some(_) => projected.attributes.head.description.name shouldBe "title"
+                case None => projected.attributes.head.description shouldBe Description.empty
+              }
+              projected.attributes.tail.map(_.description) shouldBe List(Description.empty, Description.empty)
+
+              And("names, types, multiplicities and all other attribute metadata keep their original shape")
+              projected.packageName shouldBe baseline.packageName
+              projected.attributes.map(_.copy(description = Description.empty)) shouldBe baseline.attributes
+              _object_(model).attributes shouldBe projected.attributes
+            }
+          }
+        }
+      }
+    }
+
     "generate component and entity source" which {
       "modeler-scala generates DomainComponent" in {
         Given("a CML source model for Scala component generation")
@@ -53,6 +126,33 @@ final class ModelerScalaGenerationSpec extends AnyWordSpec with Matchers with Gi
         content should include ("override def stateMachineDefinitions: Vector[org.goldenport.cncf.statemachine.CmlStateMachineDefinition] = Vector.empty")
         content should include ("override def aggregateDefinitions: Vector[org.goldenport.cncf.entity.aggregate.AggregateDefinition] = Vector(")
         content should include ("override def viewDefinitions: Vector[org.goldenport.cncf.entity.view.ViewDefinition] = Vector(")
+        val scalaRoot = out.resolve("target/scala-3.3.8/src_managed/main/scala/domain")
+        val unusedWorkflowSources = Vector(
+          "composite/statemachine/CompositeStateMachineAbi.scala",
+          "composite/statemachine/CompositeStateMachineBootstrap.scala",
+          "composite/statemachine/actionproducer/CompositeStateMachineActionProducerMetadataAbi.scala",
+          "composite/statemachine/actionproducer/CompositeStateMachineActionProducerMetadataBootstrap.scala",
+          "composite/statemachine/actionprogram/CompositeStateMachineActionProgramAbi.scala",
+          "composite/statemachine/actionprogram/LogicalActionCompiler.scala",
+          "composite/statemachine/actionprogram/CompositeStateMachineActionProgramBootstrap.scala",
+          "statemachine/workflow/StateMachineWorkflowAbi.scala",
+          "statemachine/workflow/StateMachineWorkflowComponentFactoryBootstrap.scala"
+        )
+        unusedWorkflowSources.foreach { path =>
+          withClue(s"empty definitions must not emit $path") {
+            Files.exists(scalaRoot.resolve(path)) shouldBe false
+          }
+        }
+        Vector(
+          "composite-statemachine-projection.json",
+          "cml-action-producer-metadata.json",
+          "cml-logical-action-program.json",
+          "statemachine-workflow-abi.json"
+        ).foreach { path =>
+          withClue(s"empty metadata sidecar must remain available: $path") {
+            Files.exists(out.resolve("target/cozy").resolve(path)) shouldBe true
+          }
+        }
         withClue(s"build.sbt must not be generated by default: ${out.resolve("build.sbt")}") {
         Files.exists(out.resolve("build.sbt")) shouldBe false
       }

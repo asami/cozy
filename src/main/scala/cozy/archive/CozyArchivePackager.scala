@@ -23,7 +23,8 @@ import scala.sys.process._
  *  version May. 22, 2026
  *  version Jun. 18, 2026
  *  version Aug. 26, 2026
- * @version Oct. 17, 2026
+ *  version Oct. 17, 2026
+ * @version Nov. 28, 2026
  * @author  ASAMI, Tomoharu
  */
 private[cozy] object CozyArchivePackager {
@@ -157,8 +158,15 @@ private[cozy] object CozyArchivePackager {
       val spijars = _paths(args, "spi-jars")
       _validate_unique_spi_jars(spijars)
       val cardir = _path(args, "car-dir").orElse(_car_dir(projectdir, config))
-      val scaladoc = _path(args, "scaladoc-dir").map { path =>
-        CozyScaladocStaging.verify(path)
+      // Legacy parent callers may still supply the public stage. Validate it,
+      // but only an explicitly declared Documentation child can transport it.
+      val suppliedscaladoc = _path(args, "scaladoc-dir").map(CozyScaladocStaging.verify)
+      val scaladoc = _path(args, "composition").map { composition =>
+        val payloadroot = SubcomponentReleasePackaging.documentationPayloadRoot(composition, coordinate)
+        val verified = suppliedscaladoc.getOrElse(
+          RAISE.invalidArgumentFault("Documentation child packaging requires --scaladoc-dir")
+        )
+        verified -> payloadroot
       }
       val releasesource = (_release_source_policy(projectmetadata), _path(args, "release-source-dir")) match {
         case (None, Some(path)) =>
@@ -182,12 +190,16 @@ private[cozy] object CozyArchivePackager {
           )
         case (None, None) => None
       }
-      val manifesttexts = scaladoc.toVector.map(verified =>
-        s"scaladoc/${CozyScaladocStaging.ManifestFileName}" -> verified.manifestText
-      ) ++ releasesource.toVector.map(verified =>
+      val manifesttexts = scaladoc.toVector.map { case (verified, payloadroot) =>
+        s"$payloadroot/${CozyScaladocStaging.ManifestFileName}" -> verified.manifestText
+      } ++ releasesource.toVector.map(verified =>
         s"source/${ComponentReleaseSourceProjection.MANIFEST_FILE_NAME}" -> verified.manifestText
       )
       val carentries = _car_entries(cardir)
+      scaladoc.foreach { case (_, payloadroot) =>
+        if (carentries.exists { case (_, logicalpath) => logicalpath == payloadroot || logicalpath.startsWith(payloadroot + "/") })
+          RAISE.invalidArgumentFault(s"CAR payload collides with declared Documentation staging: $payloadroot")
+      }
       manifesttexts.foreach { case (logicalpath, _) =>
         if (carentries.exists(_._2 == logicalpath))
           RAISE.invalidArgumentFault(s"CAR payload collides with admitted staging manifest: $logicalpath")
@@ -294,7 +306,9 @@ private[cozy] object CozyArchivePackager {
           ) ++
             carentries.filterNot(_._2 == CozyComponentKnowledgeCarrier.ARCHIVE_LOGICAL_PATH) ++
             carrier.toVector.map(value => value.source -> CozyComponentKnowledgeCarrier.ARCHIVE_LOGICAL_PATH) ++
-            scaladoc.toVector.flatMap(_.archiveEntries) ++
+            scaladoc.toVector.flatMap { case (verified, payloadroot) =>
+              verified.archiveEntries(payloadroot)
+            } ++
             releasesource.toVector.flatMap(_.archiveEntries) ++
             libjars.map(p => p -> s"lib/${p.getFileName}") ++
             spijars.map(p => p -> s"spi/${p.getFileName}") ++
@@ -759,6 +773,7 @@ private[cozy] object CozyArchivePackager {
         rel == "component-api-descriptor.json" ||
         rel == "generation-provenance.json" ||
         rel == CozyCarRuntimeManifest.FILE_NAME ||
+        rel.startsWith("scaladoc/") ||
         _is_historical_abi_manifest(rel)
     }
 
@@ -1264,6 +1279,7 @@ private[cozy] object CozyArchivePackager {
     spec.Parameter.propertyFileOption("abi-manifest-output"),
     spec.Parameter.propertyFileOption("model-metadata"),
     spec.Parameter.propertyFileOption("scaladoc-dir"),
+    spec.Parameter.propertyFileOption("composition"),
     spec.Parameter.propertyFileOption("release-source-dir"),
     spec.Parameter.propertyFileOption("source-dir"),
     spec.Parameter.property("source-files"),
@@ -1326,8 +1342,8 @@ private[cozy] object CozyScaladocStaging {
   final case class Entry(path: String)
 
   final case class Verified(directory: Path, manifest: Path, manifestText: String, entries: Vector[Entry]) {
-    def archiveEntries: Vector[(Path, String)] =
-      entries.map(entry => directory.resolve(entry.path) -> s"scaladoc/${entry.path}")
+    def archiveEntries(payloadRoot: String): Vector[(Path, String)] =
+      entries.map(entry => directory.resolve(entry.path) -> s"$payloadRoot/${entry.path}")
   }
 
   def verify(stagingDirectory: Path): Verified = {
