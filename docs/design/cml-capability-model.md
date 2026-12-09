@@ -11,7 +11,163 @@ Current CAP-64-05 interoperability Step acceptance is recorded in
 [Phase 64](../phase/phase-64.md#cap-64-05-acceptance--2026-10-15).
 Separate Phase full closure and main integration remain owed.
 
-## Usage and Component contract kinds with common Foundation identities
+## Requirements Model and capability traceability
+
+Precede the ten sections with a release-specific requirements register.
+Record each requirement ID, statement, MoSCoW priority (Must Have, Should
+Have, Could Have or Won’t Have this time), rationale, decision owner and
+acceptance reference. Apply it to functional requirements, quality attributes
+and other obligations. Split independently deferrable requirements. Record
+a fallback for deferred Should items and a reconsideration trigger for
+excluded items. The selected HA profile supplies mandatory platform criteria.
+Prioritize application additions separately. This is a document convention.
+
+The following order defines the SimpleModeling requirements document. Use
+explicit references to trace relationships across sections. These design
+decisions guide future CML work. The linked Phase 64 specification defines
+the grammar and IR supported by existing artifacts.
+
+### Concept and planning
+
+1. **Will** opens the document with what an individual, community or
+   organization wants. Link each statement to its Stakeholder in Context.
+2. **Vision Model** opens with the desired future (Vision). Record the
+   responsibility each party accepts (Mission), the values guiding choices
+   (Value) and the state to achieve (Goal). Associate the expected change
+   (Outcome) and its Indicator with each Goal.
+3. **Context Model** lists Stakeholders, including beneficiaries and decision
+   makers. Link participating roles to Actors. Show the System Boundary,
+   conceptual System Structure and exchanges with each External System.
+   Identify current and proposed contexts. Relate Problem and Opportunity to
+   affected Goals. Record binding Constraint and testable Assumption separately.
+4. **Strategy Model** records how the selected Strategy addresses a Goal given
+   those constraints and assumptions. Explain the selection using Value,
+   Problem and Opportunity. Attach Policy and Risk to each Strategy and
+   identify the BusinessCapabilities it requires.
+
+### Functional requirements
+
+5. **Capability Model and Feature Model.** Section 5.1 defines BusinessCapability and ApplicationCapability.
+   Trace demand from each Goal through the selected Strategy. The four-layer
+   design below follows realization into DomainCapability and ComponentCapability.
+   Section 5.2 identifies the Features each Capability uses and their dependencies.
+6. **UseCase Model** groups UseCases under ApplicationCapability. Preserve Actor
+   roles, trigger, preconditions, postconditions, main, alternate and exception
+   flows, Scenario and UseCaseSlice. A narrative actor goal needs an explicit
+   [qualified reference](../spec/cml-capability-model.md#r4-demand-and-discovery-model-links)
+   to establish a link to a Vision Model Goal.
+
+### System requirements
+
+7. **Architecture Model** opens this section. Carry the Context boundary into
+   the internal System Structure. Record Architecture Principle, Architecture
+   Style and Architecture Constraint during requirements analysis. Refine the
+   same model with Subsystem and Component responsibilities, dependencies,
+   Technology and Deployment Structure during design. Relate the deployed
+   configuration to these elements during implementation. Trace each
+   Architecture Decision to its rationale and affected requirements.
+8. **Non-functional requirements** cover both quality attributes and other obligations.
+   In section 8.1, the **Quality Model** scopes each QualityAttribute to a system, Capability or
+   UseCase. Describe the environment, stimulus and response in a QualityScenario.
+   Specify the Metric and AcceptanceCriteria for the observed response.
+   Use the Goal's Indicator to evaluate the resulting change for stakeholders.
+   In section 8.2, give each additional obligation (such as a data location,
+   migration or handover constraint) an NFR identifier, source, scope, owner,
+   verification point, acceptance criteria and evidence. Reference the relevant
+   architecture, interface or operational decision. Selecting an HA profile
+   does not establish compliance with project-specific obligations.
+9. **Interface Model** links UserInterface and ExternalInterface to actors,
+   external systems and responsible architectural elements. Specify DataExchange
+   content, direction, Protocol and failure responses.
+10. **Operational Model** defines who performs Deployment, Configuration,
+    Monitoring, Backup, Recovery and Maintenance, under what conditions and
+    how to verify the outcome against the applicable quality criteria.
+
+Record AI proposals and the responsible party's adoption decision separately.
+Use execution evidence to reassess assumptions and Goals, reconsider Vision
+and Mission and help stakeholders clarify Will.
+
+## Consideration status for Capabilities and Features
+
+At all four layers, a Capability and a Feature independently carry a
+consideration status. Idea captures a tentative name and a short description.
+Deferred records a deliberate decision to revisit the item later, optionally
+with a reason, trigger and contact. Under Review identifies active inquiry.
+Accepted records adoption into the model without promising delivery.
+
+An early entry can omit layer, ID, relationships, acceptance criteria and
+Release. Assign an ID before linking it and preserve identity and decision
+history across changes. A deferred item can return to active consideration
+independently of its related items. Keep candidate uses distinct from
+confirmed uses. Exclude unaccepted candidates from automatic delivery,
+dependency and acceptance projections. If a Must path relies solely on a
+candidate, flag the unresolved dependency for a decision.
+
+Deferred implies no Release decision. Never infer Won’t Have this time
+from Deferred or infer Deferred from an exclusion. Preserve prior Release
+decisions when status changes. These rules describe the proposed authoring
+model and do not add syntax or validation to Phase 64.
+
+## Feature use and release scope
+
+| Layer | Capability | Feature | Library example |
+|---|---|---|---|
+| Business | BusinessCapability | BusinessFeature | Collection access uses cross-branch guidance |
+| Application | ApplicationCapability | ApplicationFeature | Finding a branch uses the branch status display |
+| Domain | DomainCapability | DomainFeature | Eligibility assessment uses freshness and suspension checks |
+| Component | ComponentCapability | ComponentFeature | Circulation lookup uses branch response conversion |
+
+Keep distinct identities for abilities and the functions they use. Record
+many-to-many links from Capability to Feature within each layer. Trace a
+Feature to the lower-layer Features it uses independently of Capability
+realization. Capture the name, layer, behavior and acceptance criteria of
+each Feature. Start with business and application scope and refine the
+domain and component dependencies during design.
+
+A Scenario step uses a Feature. Derive the UseCase summary by taking the
+union across its paths. Preserve each path and its UseCaseSlice so an
+alternative does not imply that every Feature is required. Keep UseCases
+grouped under ApplicationCapability.
+
+When assessed, assign one MoSCoW priority per (Release ID, Feature ID) at any layer.
+Reference that decision from functional requirement rows. For quality and
+other obligations use (Release ID, requirement ID). Preserve earlier
+decisions and distinguish an unassessed pair from an explicit exclusion.
+Check mandatory dependencies along the chosen path. Resolve conflicting
+priorities before accepting release scope. These are authoring decisions
+for future CML support. Existing Phase 64 grammar and IR remain unchanged.
+
+## Four-layer modeling decision of 2026-12-10
+
+Cozy follows the SimpleModeling chain of explicit many-to-many realization
+links. A BusinessCapability expresses an organizational ability. One or more
+ApplicationCapabilities realize it through outcomes available to users.
+DomainCapabilities realize those outcomes through domain knowledge and rules.
+ComponentCapabilities specify the architectural contracts that realize those
+domain abilities. Components declare which contracts they provide or require.
+Each lower-layer capability can contribute to several upper-layer ones.
+
+Group UseCases under ApplicationCapability by actor goal. Scenarios describe
+the interactions and UseCaseSlices identify bounded increments for delivery
+and verification. A shared UseCase keeps its qualified identity wherever it
+appears. Record each association explicitly. Grouping alone supplies neither
+exclusive ownership nor a realization link.
+
+For now, model ComponentUsageCapability within ApplicationCapability. Record
+whether a requirement, an observed use, or both motivated the capability.
+Preserve the contributing Component, source, version, context and evidence
+for each observation. Reconsider a separate usage model if ownership,
+approval or versioning needs to evolve independently.
+
+The Phase 64 wire format below carries historical ComponentUsageCapability
+records. When interpreting them, retain qualified identities, demand and
+discovery directions, and explicit contract mappings. A direct historical
+mapping can be retained as evidence even when the domain link is unknown.
+Only explicit model information can establish the missing DomainCapability.
+See the [mapping examples](../notes/capability-model-ir-support-proposal.md)
+and [decision record](../journal/2026/12/2026-12-10-capability-model.md).
+
+## Phase 64 Usage and Component contract kinds with common Foundation identities
 
 Component Usage Capability is the inductive model of what the owning Component
 can be used for. It retains usage evidence and maps explicitly to the separate
