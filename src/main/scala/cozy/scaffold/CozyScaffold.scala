@@ -7,7 +7,8 @@ import cozy.runtime.{CozyCliArgs, CozyRuntime}
 import org.goldenport.kaleidox.{Config => KaleidoxConfig, Model => KaleidoxModel}
 import org.goldenport.cli.spec
 import java.io.IOException
-import java.nio.charset.StandardCharsets
+import java.net.URI
+import java.nio.charset.{CharacterCodingException, StandardCharsets}
 import java.nio.file.{Files, InvalidPathException, LinkOption, Path, Paths}
 import scala.util.Try
 import scala.collection.JavaConverters._
@@ -441,7 +442,9 @@ private[cozy] object CozyScaffold {
     init: ComponentInitConfig,
     policy: ProjectFilePolicy,
     versions: CarDependencyVersions,
-    model: ModelSelection
+    model: ModelSelection,
+    phase: Option[Path] = None,
+    checklist: Option[Path] = None
   )
 
   private final case class ScaffoldFile(path: Path, content: String, executable: Boolean = false)
@@ -465,7 +468,8 @@ private[cozy] object CozyScaffold {
       case None => ModelSelection.Sample
     }
     val init = ComponentInitConfig.createWithModel(args, _model_identity(model))
-    ComponentScaffoldRequest(init, ProjectFilePolicy.create(args), CarDependencyVersions.create(args), model)
+    ComponentScaffoldRequest(init, ProjectFilePolicy.create(args), CarDependencyVersions.create(args), model,
+      _explicit_path(args, "phase"), _explicit_path(args, "checklist"))
   }
 
   def isCmlSource(source: Path): Boolean =
@@ -490,23 +494,40 @@ private[cozy] object CozyScaffold {
       case ModelSelection.SuppliedCml(path) => Some(path -> init.save.resolve(path.getFileName))
       case _ => None
     }
-    val modelcopy = authoredmodel.filter { case (selected, path) =>
+    val documents = Vector(request.phase, request.checklist).flatten
+    documents.foreach(_require_document_source)
+    val authored = authoredmodel.toVector ++ documents.map(path => path -> init.save.resolve(path.getFileName))
+    val selected = source.toVector ++ documents
+    val destinations = authored.map(_._2.normalize())
+    if (destinations.distinct.size != destinations.size)
+      RAISE.invalidArgumentFault("Authored inputs have conflicting destination names")
+    val copies = authored.filter { case (input, path) =>
       _require_directory_path(init.save, path.getParent)
       if (_exists(path)) {
-        val samefile = Files.isRegularFile(path) && Files.isSameFile(path, selected)
-        val samecontent = Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) && Files.mismatch(path, selected) == -1L
-        if (!samefile && !samecontent)
-          RAISE.invalidArgumentFault(s"Existing authored model differs from the selected model: $path")
+        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
+          RAISE.invalidArgumentFault(s"Unsafe authored destination: $path")
+        if (!Files.isSameFile(path, input) && Files.mismatch(path, input) != -1L)
+          RAISE.invalidArgumentFault(s"Existing authored ${if (authoredmodel.exists(_._2 == path)) "model" else "document"} differs from the selected input: $path")
         false
       } else true
     }
     val files = if (request.policy.isSkip) Vector.empty else _scaffold_files(request, component, source, authoredmodel.map(_._2))
+    if (!request.policy.isSkip)
+      _require_directory_path(init.save, component.resolve("src/main/car"))
     val writes = files.map { file =>
-      source.foreach(path => _require_scaffold_file(init.save, file.path, path))
+      _require_generated_path(init.save, file.path, selected, destinations)
       val destination = _write_destination(file, request.policy)
-      source.foreach(path => destination.foreach(_require_scaffold_file(init.save, _, path)))
+      destination.foreach(_require_generated_path(init.save, _, selected, destinations))
       ScaffoldWrite(file, destination)
     }
+    val generated = files.map(_.path.normalize()) ++ writes.flatMap(_.destination.map(_.normalize()))
+    destinations.foreach { path =>
+      if (generated.exists(p => p == path || p.startsWith(path) || path.startsWith(p)) ||
+          (!request.policy.isSkip && component.resolve("src/main/car").normalize().startsWith(path)))
+        RAISE.invalidArgumentFault(s"Authored destination conflicts with a scaffold path: $path")
+    }
+    val inventory = if (request.policy.isSkip) Set.empty[Path] else (destinations ++ generated).toSet
+    documents.foreach(path => _report_document_references(path, init.save.resolve(path.getFileName), inventory))
     request.model match {
       case ModelSelection.Legacy(path, arguments) =>
         _materialize_legacy(init.save, component, path, arguments, generateLegacy)
@@ -514,7 +535,7 @@ private[cozy] object CozyScaffold {
     }
     if (!request.policy.isSkip) {
       Files.createDirectories(component.resolve("src/main/car"))
-      modelcopy.foreach { case (selected, path) => Files.copy(selected, path) }
+      copies.foreach { case (input, path) => Files.copy(input, path) }
       writes.foreach(_write_scaffold_file)
     }
   }
@@ -604,6 +625,60 @@ private[cozy] object CozyScaffold {
       ScaffoldFile(root.resolve("repository.d/README.md"), carSarRepositoryDReadme(scaffold.artifactName)),
       ScaffoldFile(root.resolve("subsystem/scripts/README.md"), carSarScriptsReadme(scaffold.artifactName))
     )
+  }
+
+  private def _require_document_source(path: Path): Unit = {
+    if (!Files.isRegularFile(path))
+      RAISE.invalidArgumentFault(s"Document source must be a readable regular file: $path")
+    try Files.newInputStream(path).close()
+    catch {
+      case _: IOException => RAISE.invalidArgumentFault(s"Document source cannot be read: $path")
+    }
+  }
+
+  private def _require_generated_path(root: Path, path: Path, sources: Vector[Path], authored: Vector[Path]): Unit = {
+    val normalized = path.normalize()
+    if (!normalized.startsWith(root))
+      RAISE.invalidArgumentFault(s"Scaffold destination is outside the application root: $path")
+    _require_directory_path(root, normalized.getParent)
+    if (authored.contains(normalized) ||
+        (_exists(normalized) && (!Files.isRegularFile(normalized, LinkOption.NOFOLLOW_LINKS) ||
+          (sources ++ authored.filter(_exists)).exists(Files.isSameFile(normalized, _)))))
+      RAISE.invalidArgumentFault(s"Scaffold destination conflicts with an authored input: $path")
+  }
+
+  private def _report_document_references(source: Path, destination: Path, inventory: Set[Path]): Unit = {
+    val lines = try Files.readAllLines(source, StandardCharsets.UTF_8).asScala.toVector
+    catch {
+      case _: CharacterCodingException =>
+        Console.err.println(s"Cannot analyze references in $destination: document is not valid UTF-8")
+        return
+    }
+    val targets = Vector.newBuilder[String]
+    val visitor = new org.commonmark.node.AbstractVisitor {
+      override def visit(node: org.commonmark.node.Link): Unit = {
+        targets += node.getDestination
+        visitChildren(node)
+      }
+      override def visit(node: org.commonmark.node.Image): Unit = {
+        targets += node.getDestination
+        visitChildren(node)
+      }
+      override def visit(node: org.commonmark.node.LinkReferenceDefinition): Unit = {
+        targets += node.getDestination
+      }
+    }
+    org.commonmark.parser.Parser.builder().build().parse(lines.mkString("\n")).accept(visitor)
+    targets.result().distinct.foreach { target =>
+      val lookup = target.takeWhile(c => c != '#' && c != '?')
+      if (lookup.nonEmpty && !lookup.startsWith("/") && !lookup.matches("^[A-Za-z][A-Za-z0-9+.-]*:.*")) {
+        val decoded = Try(Option(new URI(lookup.replace(" ", "%20")).getPath).getOrElse(lookup)).getOrElse(lookup)
+        val resolved = Try(Paths.get(decoded)).toOption.filterNot(_.isAbsolute)
+          .map(destination.getParent.resolve(_).normalize())
+        if (!resolved.exists(path => inventory.contains(path) || Files.exists(path)))
+          Console.err.println(s"Unresolved reference in $destination: $target")
+      }
+    }
   }
 
   private def _require_model_source(path: Path): Unit = {
@@ -700,19 +775,22 @@ private[cozy] object CozyScaffold {
     ComponentScaffoldRequest(init, ProjectFilePolicy.create(args), CarDependencyVersions.create(args), model)
   }
 
-  private def _explicit_model(args: List[String]): Option[Path] = {
+  private def _explicit_model(args: List[String]): Option[Path] = _explicit_path(args, "model")
+
+  private def _explicit_path(args: List[String], key: String): Option[Path] = {
+    val option = "--" + key
     val values = args.zipWithIndex.collect {
-      case (arg, _) if arg.startsWith("--model=") => arg.drop("--model=".length)
-      case ("--model", index) => args.lift(index + 1).filterNot(_.startsWith("-")).getOrElse("")
+      case (arg, _) if arg.startsWith(option + "=") => arg.drop(option.length + 1)
+      case (arg, index) if arg == option => args.lift(index + 1).filterNot(_.startsWith("-")).getOrElse("")
     }
     values match {
       case Nil => None
       case value :: Nil if value.trim.nonEmpty =>
         try Some(CozyRuntime.cliPath(value))
         catch {
-          case _: InvalidPathException => RAISE.invalidArgumentFault(s"Invalid --model path: $value")
+          case _: InvalidPathException => RAISE.invalidArgumentFault(s"Invalid $option path: $value")
         }
-      case _ => RAISE.invalidArgumentFault("--model requires exactly one CML file path")
+      case _ => RAISE.invalidArgumentFault(s"$option requires exactly one file path")
     }
   }
 

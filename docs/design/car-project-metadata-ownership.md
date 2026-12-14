@@ -188,6 +188,12 @@ replace a different root model or write through an alias to the selected input.
 Legacy eager generation runs in a temporary output directory and installs only
 new outputs into the project.
 
+Imported Phase and Checklist documents remain authored root files. Their
+basenames and bytes are independent of project identity and AI installation.
+The scaffold checks their destinations alongside generated files before writes
+and reports unresolved relative references without taking ownership of linked
+external material.
+
 Generated projects do not create `BuildVersion.scala` and do not duplicate
 standard `publish` or `publishLocal` delegation. Those publication tasks are
 owned by `sbt-cozy` when `packaging.kind` is `car` or `sar`.

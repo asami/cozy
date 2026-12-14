@@ -43,6 +43,18 @@ Omitting the model creates the legacy sample under `src/main/cozy` in the
 component directory. `car-sbt-project` also retains its legacy non-CML source
 route, including Dox.
 
+## Authored Development Documents
+
+`cozy init component` accepts `--phase` and `--checklist` independently, in
+separate or equals form. Each selected readable regular file is copied unchanged
+to the application root under its original basename. These documents do not
+select AI installation or affect project identity. Existing identical files are
+reused; differing files, duplicate destinations and conflicts with scaffold
+paths fail before writes, including in overwrite mode. `--no-project-files`
+skips installation. Relative Markdown links are checked against the resulting
+project inventory and existing paths; unresolved targets are reported without
+rewriting content or importing additional files.
+
 ## Metadata Contract
 
 The generated `project.yaml` must declare:
