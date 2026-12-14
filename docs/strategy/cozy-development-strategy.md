@@ -1,9 +1,13 @@
 # Cozy Development Strategy
 
 Date: 2026-07-28
-Updated: 2026-11-25 (Asia/Tokyo)
+Updated: 2026-12-14 (Asia/Tokyo)
 
 Status: active
+
+## Textus component initialization — planned — 2026-12-14
+
+[Phase 97](../phase/phase-97.md) / [checklist](../phase/phase-97-checklist.md) extends `cozy init component` with CML and development document inputs. Only `--ai` installs project-local AI assets. Takumi consumes the generated project in Toolchain Runner Phase 1.
 
 ## Logic tree overview and node details — planned — 2026-11-25
 
@@ -1836,6 +1840,7 @@ Origin:
 | DEV-042 | [2026-11-09 strict generation plan](../phase/phase-89.md); [2026-11-16 Strategy registration](../journal/2026/11/2026-11-16-development-plan-review-reconciliation.md) | Deliver SLP-COZY normal generation and direct-emitter qualification to sm-workflow 8.1-B/C, preserving the existing COZY-01–COZY-05 scope and the independent B/C dependency boundaries. | MERGED_EXISTING_PHASE | [Phase 89](../phase/phase-89.md) / [checklist](../phase/phase-89-checklist.md), PLANNED, unstarted | ADOPTED |
 | DEV-043 | [2026-11-17 DDD review request](../journal/2026/11/2026-11-17-term-pattern-presentation-plan.md) | Carry glossary-owned labels and original-language pattern names through accepted producer metadata into HTML and LaTeX/PDF color and typography. Supply LexiDox grammar/parser/validation/serialization delivery, versioned Core-side term identity/presentation intent and Document/renderer propagation, original-language/established-Japanese-translation/Japanese profiles, PDF selection and HTML reader switching, including bold/color pattern styles; deliver usable versions/configuration before downstream DDD adoption. | NEW_PHASE | [Phase 93](../phase/phase-93.md) / [checklist](../phase/phase-93-checklist.md), four Steps accepted; documentation-repair re-review and native release closure pending | ADOPTED |
 | DEV-044 | [2026-11-25 KnowledgeHub provenance report review](../journal/2026/11/2026-11-25-logic-tree-display-improvement-plan.md) | Show the Core Step hierarchy as the initial view of the v2 logic tree and reveal a selected node’s detail card, with bilingual and keyboard acceptance. | NEW_PHASE | [Phase 96](../phase/phase-96.md) / [checklist](../phase/phase-96-checklist.md), PLANNED, unstarted | ADOPTED |
+| DEV-045 | [CAR scaffold](../spec/car-project-scaffold.md) | Extend component initialization with optional CML, Phase, Checklist and independent AI setup. | NEW_PHASE | [Phase 97](../phase/phase-97.md) / [checklist](../phase/phase-97-checklist.md), PLANNED, unstarted | ADOPTED |
 
 The Phase 71 sequence is a serial, single-Cozy-repository planning split.
 The current user-approved completion boundaries are in the

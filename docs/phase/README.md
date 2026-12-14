@@ -1,5 +1,9 @@
 # docs/phase
 
+## Textus component initialization — planned — 2026-12-14
+
+[Phase 97](phase-97.md) / [checklist](phase-97-checklist.md) extends `cozy init component` with CML and development document inputs. Only `--ai` installs project-local AI assets. Takumi consumes the generated project in Toolchain Runner Phase 1.
+
 ## CML generation for AI response contracts — planned — 2026-12-05
 
 [Phase 95](phase-95.md) / [checklist](phase-95-checklist.md) delivers the generator consumed by sm-workflow Phase 31 after the March 10 demo. Its execution slot is open.
