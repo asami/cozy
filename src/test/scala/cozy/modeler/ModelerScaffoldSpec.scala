@@ -494,6 +494,62 @@ class ModelerScaffoldSpec extends AnyWordSpec with Matchers with GivenWhenThen w
     }
 
     "install an explicitly selected Toolchain AI bundle" which {
+      "keep build and metadata identical across independent document and AI selections" in {
+        Given("one authored model, two linked documents, and a pinned fixture bundle")
+        _with_model_work { work =>
+          val archive = work.resolve("toolchain.zip")
+          val digest = _ai_archive(archive)
+          val model = Files.writeString(work.resolve("inventory.cml"), _authored_cml)
+          val phase = Files.writeString(work.resolve("phase.md"), "[Checklist](checklist.md)\n")
+          val checklist = Files.writeString(work.resolve("checklist.md"), "[Phase](phase.md)\n")
+          val documents = Vector("phase.md", "checklist.md")
+          val assets = _ai_assets.map(_._1) :+ ".cozy/ai-bundle.json"
+
+          def _files_(root: Path): Map[String, Vector[Byte]] = {
+            val walk = Files.walk(root)
+            try walk.iterator.asScala.filter(path => Files.isRegularFile(path)).map { path =>
+              root.relativize(path).toString -> Files.readAllBytes(path).toVector
+            }.toMap finally walk.close()
+          }
+
+          Vector("car", "car-sar").foreach { layout =>
+            val routes = Vector((false, false), (true, false), (false, true), (true, true))
+            val roots = routes.map { case (docs, ai) =>
+              val root = work.resolve(s"comparison-$layout-$docs-$ai")
+              write_file(root.resolve(".external-ai/settings"), "keep")
+              val imports = if (docs) Vector("--phase", phase.toString, "--checklist", checklist.toString) else Vector.empty
+              val bundle = if (ai) _ai_options(archive, digest) else Vector.empty
+              (root, imports ++ bundle)
+            }
+
+            When("each route initializes the same supplied model")
+            roots.foreach { case (root, options) =>
+              _initialize_ai(root, Vector("--kind", layout, "--model", model.toString) ++ options)
+            }
+
+            Then("only requested authored documents and admitted bundle files differ")
+            val baseline = _files_(roots.head._1)
+            routes.zip(roots).foreach { case ((docs, ai), (root, _)) =>
+              val actual = _files_(root)
+              val additions = (if (docs) documents else Vector.empty) ++ (if (ai) assets else Vector.empty)
+              actual.keySet shouldBe (baseline.keySet ++ additions)
+              baseline.foreach { case (name, bytes) => actual(name) shouldBe bytes }
+              if (docs) {
+                actual("phase.md") shouldBe Files.readAllBytes(phase).toVector
+                actual("checklist.md") shouldBe Files.readAllBytes(checklist).toVector
+              }
+              if (ai) _ai_assets.foreach { case (name, _, _, content) =>
+                actual(name) shouldBe content.getBytes(StandardCharsets.UTF_8).toVector
+              }
+              if (ai) actual(".cozy/ai-bundle.json") shouldBe _files_(roots(2)._1)(".cozy/ai-bundle.json")
+              Files.readString(root.resolve(".external-ai/settings")) shouldBe "keep"
+              Files.readString(root.resolve("inventory.cml")) shouldBe _authored_cml
+            }
+          }
+          Files.readString(model) shouldBe _authored_cml
+        }
+      }
+
       "uses one pinned archive with the supplied model and independent documents in either layout" in {
         Given("a pinned bundle, an authored CML, and documents linking to the installed instructions")
         _with_model_work { work =>

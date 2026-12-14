@@ -86,6 +86,25 @@ scaffold writes, including in overwrite mode. Initialization installs files
 only. Toolchain supplies the wrapper's runtime inputs separately, and host
 authentication and trust stay with the host.
 
+## Independent Initializer Selections
+
+For the same supplied model, document import and AI installation are independent
+selections in both layouts. Plain initialization adds neither; documents-only
+adds the selected root documents; AI-only adds the admitted bundle and its
+attribution; combined initialization adds both. The shared scaffold, build
+inputs and project identity remain the same. Existing external AI settings are
+preserved in each route. `ModelerScaffoldSpec` compares the resulting file
+inventories and contents with a self-contained bundle fixture.
+
+Initialization, model generation, component build and application startup are
+separate operations. Initialization does not invoke the wrapper, start a
+service, submit workflow work or require an AI login. A source specification
+for these selections does not establish that a particular delivered artifact
+builds or that its application starts. Consumer qualification identifies the
+executing artifact and dependencies and records build, regeneration and runtime
+results separately for each execution environment. Toolchain acceptance is a
+separate integration result.
+
 ## Metadata Contract
 
 The generated `project.yaml` must declare:

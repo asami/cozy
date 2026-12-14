@@ -209,6 +209,14 @@ exact archive digest. CAR metadata and dependency versions remain owned by
 invocation using separately supplied runtime inputs. Host credentials and
 trust remain under host ownership.
 
+The four combinations of document import and explicit AI installation share the
+same model, generated build and project metadata boundary. Documents and bundle
+assets add project-local inputs; neither owns component identity or build
+dependencies. Initialization installs these files without invoking the wrapper
+or starting application services. Generation, build and application runtime
+are subsequent operations with their own inputs and evidence. Toolchain
+integration acceptance is independent of the scaffold and build outcomes.
+
 Generated projects do not create `BuildVersion.scala` and do not duplicate
 standard `publish` or `publishLocal` delegation. Those publication tasks are
 owned by `sbt-cozy` when `packaging.kind` is `car` or `sar`.
