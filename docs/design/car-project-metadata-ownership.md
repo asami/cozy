@@ -194,6 +194,21 @@ The scaffold checks their destinations alongside generated files before writes
 and reports unresolved relative references without taking ownership of linked
 external material.
 
+The Toolchain owns the optional AI release, its archive pin, instructions and
+wrapper. An explicit `cozy init component --ai` supplies the installation
+decision independently of the model, documents and build. Cozy verifies the
+selected archive and checks its destinations against authored inputs, generated
+files and planned backups before writing. Both scaffold layouts install the
+same admitted bytes under the application root. Existing AI files can be reused
+when their bytes and permissions agree with the release. The installation path
+creates missing files and preserves existing permissions.
+
+The project-local `.cozy/ai-bundle.json` records release attribution and the
+exact archive digest. CAR metadata and dependency versions remain owned by
+`project.yaml`. The installed wrapper is available for a later explicit
+invocation using separately supplied runtime inputs. Host credentials and
+trust remain under host ownership.
+
 Generated projects do not create `BuildVersion.scala` and do not duplicate
 standard `publish` or `publishLocal` delegation. Those publication tasks are
 owned by `sbt-cozy` when `packaging.kind` is `car` or `sar`.

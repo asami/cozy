@@ -55,6 +55,37 @@ skips installation. Relative Markdown links are checked against the resulting
 project inventory and existing paths; unresolved targets are reported without
 rewriting content or importing additional files.
 
+## Optional Toolchain AI Bundle
+
+Use `cozy init component --ai --ai-bundle <archive.zip> --ai-bundle-sha256 <sha256>`
+to install the Toolchain development bundle. Both selector options accept
+separate or equals form and must be supplied together. With `--ai` and an
+explicit `--config`, the selector can instead come from `project.aiBundle.path`
+and `project.aiBundle.sha256`. A relative archive path is interpreted from the
+config file's directory. The CLI pair takes precedence as a unit. Obtain the
+archive digest independently from the Toolchain handoff. `--ai` is a standalone
+switch. Ordinary initialization and builds have no bundle dependency.
+`--no-project-files` suppresses bundle selection and installation.
+
+Cozy accepts Toolchain's `takumi-project-ai` version `0.1.0-dev.1`, schema
+`takumi.project-ai-bundle.v1` and consumer contract `p97-03-v1`. The ZIP has a
+root `manifest.json` and the exact `project/<path>` entries it declares. Cozy
+checks the archive pin, producer, compatibility, permitted roles and paths,
+per-file digests and modes. It checks the direct Markdown references in the
+root instructions, project rules and skills against the installed inventory.
+The separate `cncf-delegate-task` maintenance skill and transitive historical
+references are outside that inventory.
+
+Both layouts install the declared assets under the application root, including
+`AGENTS.md`, project-local `.agents/` and `.codex/` files, Textus `rules/`, and
+`scripts/takumi/run-workflow.sh`. The wrapper uses mode `0755`, and the other
+files use `0644`. Cozy records the producer, version, contract and archive digest
+in `.cozy/ai-bundle.json`. Existing identical files with the declared modes can
+be reused. An incompatible bundle, unsafe path or conflict fails before any
+scaffold writes, including in overwrite mode. Initialization installs files
+only. Toolchain supplies the wrapper's runtime inputs separately, and host
+authentication and trust stay with the host.
+
 ## Metadata Contract
 
 The generated `project.yaml` must declare:

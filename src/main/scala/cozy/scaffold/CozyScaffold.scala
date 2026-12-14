@@ -283,29 +283,39 @@ private[cozy] object CozyScaffold {
     def unapply(config: ComponentInitConfig): Option[(Path, ProjectLayoutStyle, CarScaffoldConfig, String)] =
       Some((config.save, config.style, config.scaffold, config.displayName))
 
-    def create(args: List[String]): ComponentInitConfig = _create(args, None)
+    def create(args: List[String]): ComponentInitConfig = {
+      val save = savePath(args)
+      createWithModel(args, save, None, loadConfig(args)._2)
+    }
 
     private[CozyScaffold] def createWithModel(
       args: List[String],
-      modelIdentity: => Option[CozyProjectYamlConfig.ProjectIdentity]
-    ): ComponentInitConfig = _create(args, modelIdentity)
+      save: Path,
+      modelIdentity: => Option[CozyProjectYamlConfig.ProjectIdentity],
+      config: CozyProjectYamlConfig.Config
+    ): ComponentInitConfig = _create(args, save, modelIdentity, config)
+
+    private[CozyScaffold] def savePath(args: List[String]): Path =
+      _path_option(args, "save").getOrElse {
+        RAISE.invalidArgumentFault("Missing --save for init component")
+      }
+
+    private[CozyScaffold] def loadConfig(args: List[String]): (Option[Path], CozyProjectYamlConfig.Config) = {
+      val path = _path_option(args, "config")
+      val config = path.fold(CozyProjectYamlConfig.Config.empty) { file =>
+        if (!Files.isRegularFile(file))
+          RAISE.invalidArgumentFault(s"Config file not found: $file")
+        CozyProjectYamlConfig.load(file)
+      }
+      path -> config
+    }
 
     private def _create(
       args: List[String],
-      modelidentity: => Option[CozyProjectYamlConfig.ProjectIdentity]
+      save: Path,
+      modelidentity: => Option[CozyProjectYamlConfig.ProjectIdentity],
+      config: CozyProjectYamlConfig.Config
     ): ComponentInitConfig = {
-      val save = _path_option(args, "save").getOrElse {
-        RAISE.invalidArgumentFault("Missing --save for init component")
-      }
-      val config = _path_option(args, "config") match {
-        case Some(path) =>
-          if (!Files.isRegularFile(path))
-            RAISE.invalidArgumentFault(s"Config file not found: ${path}")
-          else
-            CozyProjectYamlConfig.load(path)
-        case None =>
-          CozyProjectYamlConfig.Config.empty
-      }
       val kind = _option(args, "kind").
         orElse(config.value("project.component.kind")).
         orElse(config.value("project.kind")).
@@ -444,7 +454,8 @@ private[cozy] object CozyScaffold {
     versions: CarDependencyVersions,
     model: ModelSelection,
     phase: Option[Path] = None,
-    checklist: Option[Path] = None
+    checklist: Option[Path] = None,
+    aiBundle: Option[CozyScaffoldAiBundle.Selection] = None
   )
 
   private final case class ScaffoldFile(path: Path, content: String, executable: Boolean = false)
@@ -460,6 +471,8 @@ private[cozy] object CozyScaffold {
     args.exists(arg => _cli_identity_keys.contains(arg.takeWhile(_ != '=')))
 
   def initRequest(args: List[String]): ComponentScaffoldRequest = {
+    val ai = CozyScaffoldAiBundle.requested(args)
+    val policy = ProjectFilePolicy.create(args)
     val model = _explicit_model(args) match {
       case Some(source) =>
         if (!isCmlSource(source))
@@ -467,9 +480,12 @@ private[cozy] object CozyScaffold {
         ModelSelection.SuppliedCml(source)
       case None => ModelSelection.Sample
     }
-    val init = ComponentInitConfig.createWithModel(args, _model_identity(model))
-    ComponentScaffoldRequest(init, ProjectFilePolicy.create(args), CarDependencyVersions.create(args), model,
-      _explicit_path(args, "phase"), _explicit_path(args, "checklist"))
+    val save = ComponentInitConfig.savePath(args)
+    val (configpath, config) = ComponentInitConfig.loadConfig(args)
+    val init = ComponentInitConfig.createWithModel(args, save, _model_identity(model), config)
+    val bundle = if (ai && !policy.isSkip) Some(CozyScaffoldAiBundle.select(args, configpath, config)) else None
+    ComponentScaffoldRequest(init, policy, CarDependencyVersions.create(args), model,
+      _explicit_path(args, "phase"), _explicit_path(args, "checklist"), bundle)
   }
 
   def isCmlSource(source: Path): Boolean =
@@ -520,13 +536,20 @@ private[cozy] object CozyScaffold {
       destination.foreach(_require_generated_path(init.save, _, selected, destinations))
       ScaffoldWrite(file, destination)
     }
-    val generated = files.map(_.path.normalize()) ++ writes.flatMap(_.destination.map(_.normalize()))
+    val writedestinations = writes.flatMap(_.destination.map(_.normalize()))
+    val generated = files.map(_.path.normalize()) ++ writedestinations
     destinations.foreach { path =>
       if (generated.exists(p => p == path || p.startsWith(path) || path.startsWith(p)) ||
           (!request.policy.isSkip && component.resolve("src/main/car").normalize().startsWith(path)))
         RAISE.invalidArgumentFault(s"Authored destination conflicts with a scaffold path: $path")
     }
-    val inventory = if (request.policy.isSkip) Set.empty[Path] else (destinations ++ generated).toSet
+    val bundle = request.aiBundle.filterNot(_ => request.policy.isSkip).map { selection =>
+      CozyScaffoldAiBundle.plan(selection, init.save, selected, destinations ++ generated,
+        copies.map(_._2) ++ writedestinations ++ files.filter(_.executable).map(_.path),
+        Vector(component.resolve("src/main/car")))
+    }
+    val inventory = if (request.policy.isSkip) Set.empty[Path]
+    else (destinations ++ generated ++ bundle.toVector.flatMap(_.destinations)).toSet
     documents.foreach(path => _report_document_references(path, init.save.resolve(path.getFileName), inventory))
     request.model match {
       case ModelSelection.Legacy(path, arguments) =>
@@ -534,6 +557,7 @@ private[cozy] object CozyScaffold {
       case _ => ()
     }
     if (!request.policy.isSkip) {
+      bundle.foreach(_.install())
       Files.createDirectories(component.resolve("src/main/car"))
       copies.foreach { case (input, path) => Files.copy(input, path) }
       writes.foreach(_write_scaffold_file)
