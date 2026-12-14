@@ -16,6 +16,33 @@ For a `car-sar` layout, the same metadata contract is generated at
 `component/project.yaml`, while `ProjectYamlBuild.scala` remains under the root
 SBT `project/` directory.
 
+## Supplied CML
+
+Use `cozy init component --model <file.cml>` or pass `<file.cml>` as the
+positional model to `cozy car-sbt-project`. Both layouts keep the supplied
+bytes and filename at the application root. The CAR+SAR component build reads
+that same root model. Generation refreshes a derived input under the component
+build's `target/` directory each time it checks for changes. A fresh build, a
+build after `clean`, and a build after a root model edit all use the current
+root file. The scaffold reads CML WEB metadata for the initial form descriptor.
+
+When no project identity is supplied, a single CML component whose declared
+package matches its canonical JVM package can seed `project.namespace` and
+`project.id`. These initial values are written to `project.yaml`. Authored
+canonical project configuration takes precedence, and explicitly supplied
+legacy identity inputs retain their existing behavior.
+
+An explicit model must be a readable regular file. A missing option value, an
+unreadable input, or a conflicting model at the destination fails before project
+files are written. Reusing the same model file or an identical existing root
+copy preserves it. The scaffold overwrite policy applies to generated project
+files, while the authored CML is protected in every policy. `--no-project-files`
+skips installing the model and scaffold. Existing Scala sources are preserved.
+
+Omitting the model creates the legacy sample under `src/main/cozy` in the
+component directory. `car-sbt-project` also retains its legacy non-CML source
+route, including Dox.
+
 ## Metadata Contract
 
 The generated `project.yaml` must declare:

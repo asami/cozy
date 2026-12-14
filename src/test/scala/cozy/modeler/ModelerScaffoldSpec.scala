@@ -3,8 +3,8 @@ package cozy.modeler
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.nio.charset.StandardCharsets
-import java.nio.file.Files
-import java.nio.file.Paths
+import java.nio.file.{Files, Path, Paths}
+import org.scalacheck.{Gen, Prop, Test}
 import scala.collection.JavaConverters._
 import org.scalatest.GivenWhenThen
 import org.scalatest.matchers.should.Matchers
@@ -20,6 +20,29 @@ import org.scalatest.wordspec.AnyWordSpec
  * @author  ASAMI, Tomoharu
  */
 class ModelerScaffoldSpec extends AnyWordSpec with Matchers with GivenWhenThen with ModelerSpecSupport {
+  private val _authored_cml =
+    """# COMPONENT
+      |
+      |## Inventory
+      |
+      |### PACKAGE
+      |
+      |com.example.inventory
+      |
+      |# WEB
+      |
+      |expose:
+      |  inventory.stock.read: public
+      |""".stripMargin
+
+  private def _with_model_work(body: Path => Unit): Unit = {
+    val parent = Paths.get("target/test-generated").toAbsolutePath.normalize()
+    Files.createDirectories(parent)
+    val work = Files.createTempDirectory(parent, "scaffold-model-")
+    try body(work)
+    finally delete_recursively(work)
+  }
+
   private def _check_test_dependencies(projectyaml: java.nio.file.Path): Unit = {
     val metadata = cozy.config.CozyProjectYamlConfig.load(projectyaml)
     metadata.list("build.dependencies.test") shouldBe Vector(
@@ -32,6 +55,159 @@ class ModelerScaffoldSpec extends AnyWordSpec with Matchers with GivenWhenThen w
   }
 
   "CML modeler scaffold generation" should {
+    "initialize an application from an authored CML" which {
+      "preserves its basename and uses the same build input contract across commands and layouts" in {
+        Given("a component model with package and WEB declarations, and portable CML filenames")
+        val filenames = Gen.choose(1, 10000).map(value => s"inventory model-$value.cml")
+
+        When("both commands scaffold each layout with those filenames")
+        val property = Prop.forAll(filenames) { filename =>
+          _with_model_work { work =>
+            val input = Files.writeString(work.resolve(filename), _authored_cml)
+            Vector("car", "car-sar").foreach { layout =>
+              val init = work.resolve(s"init-$layout")
+              val legacy = work.resolve(s"legacy-$layout")
+              val relative = if (layout == "car-sar") Paths.get("component") else Paths.get("")
+              Vector(init, legacy).foreach { root =>
+                write_file(root.resolve(relative).resolve("src/main/scala/Kept.scala"), "object Kept")
+                write_file(root.resolve(relative).resolve("target/kept.txt"), "existing target")
+              }
+              cozy.Cozy.main(Array("init", "component", "--save", init.toString, "--kind", layout, s"--model=$input"))
+              cozy.Cozy.main(Array("car-sbt-project", "--save", legacy.toString, "--style", layout, input.toString))
+
+              val build = Files.readString(init.resolve("build.sbt"))
+              Files.readString(legacy.resolve("build.sbt")) shouldBe build
+              build should include ("\"" + filename + "\"")
+              build should include ("cozyGenerate := (cozyGenerate dependsOn cozyPrepareAuthoredModel).value")
+              build should include ("cozyCncfRuntimeDescriptorSelection := (cozyCncfRuntimeDescriptorSelection dependsOn cozyPrepareAuthoredModel).value")
+              build should include ("scaffold-model-input")
+              if (layout == "car-sar")
+                build should include ("baseDirectory.value.getParentFile")
+              Vector(init, legacy).foreach { root =>
+                val component = root.resolve(relative)
+                Files.readString(root.resolve(filename)) shouldBe _authored_cml
+                Files.exists(component.resolve("src/main/cozy")) shouldBe false
+                Files.readString(component.resolve("src/main/scala/Kept.scala")) shouldBe "object Kept"
+                Files.readString(component.resolve("target/kept.txt")) shouldBe "existing target"
+                Files.exists(component.resolve("src/main/scala/com/example/inventory/impl/ComponentFactory.scala")) shouldBe false
+                Files.readString(component.resolve("src/main/web-inf/form.yaml")) should include ("inventory.stock.read: public")
+                val metadata = cozy.config.CozyProjectYamlConfig.load(component.resolve("project.yaml"))
+                metadata.value("project.namespace") shouldBe Some("com.example")
+                metadata.value("project.id") shouldBe Some("Inventory")
+                if (layout == "car-sar") Files.exists(root.resolve("project.yaml")) shouldBe false
+              }
+            }
+            Files.readString(input) shouldBe _authored_cml
+          }
+          true
+        }
+
+        Then("the two commands preserve the authoring and build contract for each generated filename")
+        val result = Test.check(Test.Parameters.default.withMinSuccessfulTests(8).withWorkers(1), property)
+        withClue(result.toString) { result.passed shouldBe true }
+      }
+
+      "uses the canonical project configuration when it differs from the CML identity" in {
+        Given("a canonical configuration and a CML declaring a different component")
+        _with_model_work { work =>
+          val input = Files.writeString(work.resolve("inventory.cml"), _authored_cml)
+          val config = Files.writeString(work.resolve("configuration.yaml"),
+            "project:\n  namespace: org.example\n  id: Configured\n  component:\n    version: 0.8.0-SNAPSHOT\n")
+          val root = work.resolve("application")
+
+          When("the configured component is initialized with the supplied CML and legacy identity options")
+          cozy.Cozy.main(Array("init", "component", "--model", input.toString, "--config", config.toString,
+            "--save", root.toString, "--kind", "car-sar", "--name", "legacy-ignored", "--component", "Ignored"))
+
+          Then("component project metadata retains the configuration and the root model retains its bytes")
+          val metadata = cozy.config.CozyProjectYamlConfig.load(root.resolve("component/project.yaml"))
+          metadata.value("project.namespace") shouldBe Some("org.example")
+          metadata.value("project.id") shouldBe Some("Configured")
+          metadata.value("project.component.version") shouldBe Some("0.8.0-SNAPSHOT")
+          Files.readString(root.resolve("inventory.cml")) shouldBe _authored_cml
+          Files.exists(root.resolve("project.yaml")) shouldBe false
+        }
+      }
+
+      "rejects an inadmissible model before changing any project files" in {
+        Given("a missing CML, a directory named like one, and an existing application with custom content")
+        _with_model_work { work =>
+          val missing = work.resolve("missing.cml")
+          val directory = Files.createDirectory(work.resolve("directory.cml"))
+          val absent = work.resolve("absent")
+          val existing = Files.createDirectory(work.resolve("existing"))
+          val marker = Files.writeString(existing.resolve("build.sbt"), "custom build")
+
+          When("the commands receive the bad model paths or are missing an explicit option value")
+          val commands = Vector(
+            Array("init", "component", "--model", "--save", absent.toString),
+            Array("init", "component", "--save", absent.toString, s"--model=$missing"),
+            Array("init", "component", "--save", existing.toString, s"--model=$directory", "--overwrite-project-files"),
+            Array("car-sbt-project", "--save", absent.toString, directory.toString),
+            Array("car-sbt-project", "--save", existing.toString, missing.toString, "--overwrite-project-files")
+          )
+          val failures = commands.map(args => intercept[Exception] { cozy.Cozy.main(args) })
+
+          Then("every diagnostic identifies model admission and the output inventory is unchanged")
+          failures.foreach(_.getMessage.toLowerCase(java.util.Locale.ROOT) should include ("model"))
+          Files.exists(absent) shouldBe false
+          Files.readString(marker) shouldBe "custom build"
+          val entries = Files.list(existing)
+          try entries.iterator.asScala.toVector shouldBe Vector(marker)
+          finally entries.close()
+        }
+      }
+
+      "preserves a root input selected through an alias and rejects differing CML even in overwrite mode" in {
+        Given("a real root model, an alias to it, and another CML with the same basename")
+        _with_model_work { work =>
+          val root = Files.createDirectory(work.resolve("application"))
+          val model = Files.writeString(root.resolve("inventory.cml"), _authored_cml)
+          val aliasdir = Files.createDirectory(work.resolve("alias"))
+          val alias = Files.createSymbolicLink(aliasdir.resolve("inventory.cml"), model)
+          val otherdir = Files.createDirectory(work.resolve("other"))
+          val other = Files.writeString(otherdir.resolve("inventory.cml"), "# Different model\n")
+
+          When("the initializer receives the alias and then a conflicting authored model")
+          cozy.Cozy.main(Array("init", "component", "--save", root.toString, "--model", alias.toString))
+          val build = Files.writeString(root.resolve("build.sbt"), "preserved build")
+          val failure = intercept[Exception] {
+            cozy.Cozy.main(Array("car-sbt-project", other.toString, "--save", root.toString, "--overwrite-project-files"))
+          }
+
+          Then("the selected file, its alias, and the project survive without an authored backup")
+          failure.getMessage should include ("Existing authored model")
+          Files.isSameFile(model, alias) shouldBe true
+          Files.readString(model) shouldBe _authored_cml
+          Files.readString(other) shouldBe "# Different model\n"
+          Files.readString(build) shouldBe "preserved build"
+          Files.exists(root.resolve("inventory.cml.bak")) shouldBe false
+        }
+      }
+
+      "protects a selected model when a generated project path is its alias" in {
+        Given("a project whose build.sbt is a symbolic link to the selected source")
+        _with_model_work { work =>
+          val input = Files.writeString(work.resolve("inventory.cml"), _authored_cml)
+          val root = Files.createDirectory(work.resolve("application"))
+          val alias = Files.createSymbolicLink(root.resolve("build.sbt"), input)
+
+          When("overwrite mode requests the supplied model and scaffold together")
+          val failure = intercept[Exception] {
+            cozy.Cozy.main(Array("init", "component", "--model", input.toString, "--save", root.toString, "--overwrite-project-files"))
+          }
+
+          Then("preflight preserves the selected model and creates no new files")
+          failure.getMessage should include ("Scaffold destination conflicts")
+          Files.isSameFile(input, alias) shouldBe true
+          Files.readString(input) shouldBe _authored_cml
+          val entries = Files.list(root)
+          try entries.iterator.asScala.toVector shouldBe Vector(alias)
+          finally entries.close()
+        }
+      }
+    }
+
     "generate CAR project scaffolds" which {
       "car-sbt-project generates sbt project scaffold" in {
         Given("a modeler scaffold source or requested project layout")

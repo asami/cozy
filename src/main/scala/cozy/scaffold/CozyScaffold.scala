@@ -3,10 +3,12 @@ package cozy.scaffold
 import org.goldenport.RAISE
 import org.goldenport.value._
 import cozy.config.CozyProjectYamlConfig
-import cozy.runtime.CozyCliArgs
+import cozy.runtime.{CozyCliArgs, CozyRuntime}
+import org.goldenport.kaleidox.{Config => KaleidoxConfig, Model => KaleidoxModel}
 import org.goldenport.cli.spec
+import java.io.IOException
 import java.nio.charset.StandardCharsets
-import java.nio.file.{Files, Path, Paths}
+import java.nio.file.{Files, InvalidPathException, LinkOption, Path, Paths}
 import scala.util.Try
 import scala.collection.JavaConverters._
 
@@ -280,7 +282,17 @@ private[cozy] object CozyScaffold {
     def unapply(config: ComponentInitConfig): Option[(Path, ProjectLayoutStyle, CarScaffoldConfig, String)] =
       Some((config.save, config.style, config.scaffold, config.displayName))
 
-    def create(args: List[String]): ComponentInitConfig = {
+    def create(args: List[String]): ComponentInitConfig = _create(args, None)
+
+    private[CozyScaffold] def createWithModel(
+      args: List[String],
+      modelIdentity: => Option[CozyProjectYamlConfig.ProjectIdentity]
+    ): ComponentInitConfig = _create(args, modelIdentity)
+
+    private def _create(
+      args: List[String],
+      modelidentity: => Option[CozyProjectYamlConfig.ProjectIdentity]
+    ): ComponentInitConfig = {
       val save = _path_option(args, "save").getOrElse {
         RAISE.invalidArgumentFault("Missing --save for init component")
       }
@@ -303,7 +315,10 @@ private[cozy] object CozyScaffold {
         case other => RAISE.invalidArgumentFault(s"Unsupported component init kind: ${other}")
       }
       val projectidentity = config.projectIdentity match {
-        case Right(identity) => identity
+        case Right(identity) => identity.orElse {
+          if (_has_cli_identity(args) || _legacy_config_identity_keys.exists(config.value(_).nonEmpty)) None
+          else modelidentity
+        }
         case Left(error) => RAISE.invalidArgumentFault(error.toString)
       }
       val artifact = projectidentity.map(_.projection.mavenArtifactId()).getOrElse {
@@ -414,6 +429,311 @@ private[cozy] object CozyScaffold {
         case x => x
       }
   }
+
+  sealed trait ModelSelection
+  object ModelSelection {
+    case object Sample extends ModelSelection
+    final case class SuppliedCml(source: Path) extends ModelSelection
+    final case class Legacy(source: Path, arguments: List[String]) extends ModelSelection
+  }
+
+  final case class ComponentScaffoldRequest(
+    init: ComponentInitConfig,
+    policy: ProjectFilePolicy,
+    versions: CarDependencyVersions,
+    model: ModelSelection
+  )
+
+  private final case class ScaffoldFile(path: Path, content: String, executable: Boolean = false)
+  private final case class ScaffoldWrite(file: ScaffoldFile, destination: Option[Path])
+
+  private val _cli_identity_keys = Set("--name", "--component", "--component-name", "--organization", "--package")
+  private val _legacy_config_identity_keys = Vector(
+    "project.name", "project.component.name", "project.component.className", "project.organization",
+    "project.scalaPackage", "project.package", "cml.package", "cml.component.name", "cml.component.className"
+  )
+
+  private def _has_cli_identity(args: List[String]): Boolean =
+    args.exists(arg => _cli_identity_keys.contains(arg.takeWhile(_ != '=')))
+
+  def initRequest(args: List[String]): ComponentScaffoldRequest = {
+    val model = _explicit_model(args) match {
+      case Some(source) =>
+        if (!isCmlSource(source))
+          RAISE.invalidArgumentFault(s"--model requires a .cml file: $source")
+        ModelSelection.SuppliedCml(source)
+      case None => ModelSelection.Sample
+    }
+    val init = ComponentInitConfig.createWithModel(args, _model_identity(model))
+    ComponentScaffoldRequest(init, ProjectFilePolicy.create(args), CarDependencyVersions.create(args), model)
+  }
+
+  def isCmlSource(source: Path): Boolean =
+    Option(source.getFileName).exists(_.toString.endsWith(".cml"))
+
+  def initialize(
+    request: ComponentScaffoldRequest,
+    generateLegacy: (List[String], Path) => Unit
+  ): Unit = {
+    val init = request.init
+    val component = init.style match {
+      case ProjectLayoutStyle.CarOnly => init.save
+      case ProjectLayoutStyle.CarSar => init.save.resolve("component")
+    }
+    val source = request.model match {
+      case ModelSelection.Sample => None
+      case ModelSelection.SuppliedCml(path) => Some(path)
+      case ModelSelection.Legacy(path, _) => Some(path)
+    }
+    source.foreach(_require_model_source)
+    val authoredmodel = request.model match {
+      case ModelSelection.SuppliedCml(path) => Some(path -> init.save.resolve(path.getFileName))
+      case _ => None
+    }
+    val modelcopy = authoredmodel.filter { case (selected, path) =>
+      _require_directory_path(init.save, path.getParent)
+      if (_exists(path)) {
+        val samefile = Files.isRegularFile(path) && Files.isSameFile(path, selected)
+        val samecontent = Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) && Files.mismatch(path, selected) == -1L
+        if (!samefile && !samecontent)
+          RAISE.invalidArgumentFault(s"Existing authored model differs from the selected model: $path")
+        false
+      } else true
+    }
+    val files = if (request.policy.isSkip) Vector.empty else _scaffold_files(request, component, source, authoredmodel.map(_._2))
+    val writes = files.map { file =>
+      source.foreach(path => _require_scaffold_file(init.save, file.path, path))
+      val destination = _write_destination(file, request.policy)
+      source.foreach(path => destination.foreach(_require_scaffold_file(init.save, _, path)))
+      ScaffoldWrite(file, destination)
+    }
+    request.model match {
+      case ModelSelection.Legacy(path, arguments) =>
+        _materialize_legacy(init.save, component, path, arguments, generateLegacy)
+      case _ => ()
+    }
+    if (!request.policy.isSkip) {
+      Files.createDirectories(component.resolve("src/main/car"))
+      modelcopy.foreach { case (selected, path) => Files.copy(selected, path) }
+      writes.foreach(_write_scaffold_file)
+    }
+  }
+
+  private def _scaffold_files(
+    request: ComponentScaffoldRequest,
+    component: Path,
+    source: Option[Path],
+    rootmodel: Option[Path]
+  ): Vector[ScaffoldFile] = {
+    val init = request.init
+    val root = init.save
+    val scaffold = init.scaffold
+    val versions = request.versions
+    val filename = rootmodel.map(_.getFileName.toString)
+    val buildsbt = init.style match {
+      case ProjectLayoutStyle.CarOnly => CozyScaffoldComponentTemplates.carBuildSbt(versions, scaffold, filename)
+      case ProjectLayoutStyle.CarSar => CozyScaffoldComponentTemplates.carSarBuildSbt(scaffold, versions, filename)
+    }
+    val common = Vector(
+      ScaffoldFile(root.resolve("build.sbt"), buildsbt),
+      ScaffoldFile(root.resolve("project/build.properties"), s"sbt.version=${detectSbtVersion()}"),
+      ScaffoldFile(root.resolve("project/plugins.sbt"), carPluginsSbt()),
+      ScaffoldFile(root.resolve("project/ProjectYamlBuild.scala"), carProjectYamlBuildScala()),
+      ScaffoldFile(component.resolve("src/main/web-inf/web.yaml"), carWebAppYaml(scaffold)),
+      ScaffoldFile(component.resolve("src/main/web-inf/form.yaml"), carWebDescriptorYaml(source, scaffold)),
+      ScaffoldFile(component.resolve("project.yaml"), carProjectYaml(init, versions))
+    )
+    val sample = if (rootmodel.nonEmpty) Vector.empty else {
+      val content = source.map(Files.readString(_, StandardCharsets.UTF_8)).getOrElse {
+        init.style match {
+          case ProjectLayoutStyle.CarOnly => carSampleCml(scaffold)
+          case ProjectLayoutStyle.CarSar => carSarSampleCml(scaffold)
+        }
+      }
+      Vector(ScaffoldFile(component.resolve("src/main/cozy").resolve(scaffold.modelFileName), content))
+    }
+    val layout = init.style match {
+      case ProjectLayoutStyle.CarOnly => _car_only_files(request, source.isEmpty, rootmodel.isEmpty)
+      case ProjectLayoutStyle.CarSar => _car_sar_files(init)
+    }
+    if (source.nonEmpty)
+      _require_directory_path(root, component.resolve("src/main/car"))
+    common ++ sample ++ layout
+  }
+
+  private def _car_only_files(
+    request: ComponentScaffoldRequest,
+    insertfactory: Boolean,
+    allowtests: Boolean
+  ): Vector[ScaffoldFile] = {
+    val root = request.init.save
+    val scaffold = request.init.scaffold
+    val files = Vector.newBuilder[ScaffoldFile]
+    if (insertfactory) {
+      val path = root.resolve(scaffold.scalaPackageDir("src/main/scala")).resolve("impl/ComponentFactory.scala")
+      files += ScaffoldFile(path, carComponentFactorySource(scaffold))
+    }
+    if (scaffold.gitignore)
+      files += ScaffoldFile(root.resolve(".gitignore"), carGitignore())
+    if (scaffold.readme)
+      files += ScaffoldFile(root.resolve("README.md"), carReadme(scaffold))
+    if (scaffold.tests && allowtests) {
+      val path = root.resolve(scaffold.scalaPackageDir("src/test/scala")).resolve("ComponentFactorySpec.scala")
+      files += ScaffoldFile(path, carComponentFactorySpecSource(scaffold))
+    }
+    files ++= Vector(
+      ScaffoldFile(root.resolve("bin/launcher"), carLauncherScript(), executable = true),
+      ScaffoldFile(root.resolve("scripts/cncf-common.sh"), carCncfCommonScript(request.versions)),
+      ScaffoldFile(root.resolve("scripts/update-runtime-classpath.sh"), carUpdateRuntimeClasspathScript(), executable = true),
+      ScaffoldFile(root.resolve("scripts/run-server.sh"), carRunServerScript(), executable = true),
+      ScaffoldFile(root.resolve("scripts/run-server-debug.sh"), carRunServerDebugScript(), executable = true)
+    )
+    files.result()
+  }
+
+  private def _car_sar_files(init: ComponentInitConfig): Vector[ScaffoldFile] = {
+    val root = init.save
+    val scaffold = init.scaffold
+    Vector(
+      ScaffoldFile(root.resolve("README.md"), carSarReadme(scaffold)),
+      ScaffoldFile(root.resolve("component/src/main/resources/.keep"), ""),
+      ScaffoldFile(root.resolve("component/src/test/scala/.keep"), ""),
+      ScaffoldFile(root.resolve("subsystem/subsystem-descriptor.yaml"), carSarSubsystemDescriptorYaml(scaffold)),
+      ScaffoldFile(root.resolve("subsystem/src/main/resources/.keep"), ""),
+      ScaffoldFile(root.resolve("subsystem/src/test/scala/.keep"), ""),
+      ScaffoldFile(root.resolve("repository.d/README.md"), carSarRepositoryDReadme(scaffold.artifactName)),
+      ScaffoldFile(root.resolve("subsystem/scripts/README.md"), carSarScriptsReadme(scaffold.artifactName))
+    )
+  }
+
+  private def _require_model_source(path: Path): Unit = {
+    if (!Files.isRegularFile(path))
+      RAISE.invalidArgumentFault(s"Model source must be a readable regular file: $path")
+    try Files.newInputStream(path).close()
+    catch {
+      case _: IOException => RAISE.invalidArgumentFault(s"Model source cannot be read: $path")
+    }
+  }
+
+  private def _exists(path: Path): Boolean = Files.exists(path, LinkOption.NOFOLLOW_LINKS)
+
+  private def _require_directory_path(root: Path, path: Path): Unit = {
+    if (_exists(path) &&
+        (!Files.isDirectory(path) || (path.startsWith(root) && Files.isSymbolicLink(path))))
+      RAISE.invalidArgumentFault(s"Scaffold destination needs a directory: $path")
+    Option(path.getParent).foreach(_require_directory_path(root, _))
+  }
+
+  private def _require_scaffold_file(root: Path, destination: Path, source: Path): Unit = {
+    val path = destination.normalize()
+    if (!path.startsWith(root))
+      RAISE.invalidArgumentFault(s"Scaffold destination is outside the application root: $path")
+    _require_directory_path(root, path.getParent)
+    if (_exists(path) && (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || Files.isSameFile(path, source)))
+      RAISE.invalidArgumentFault(s"Scaffold destination conflicts with an existing path or the selected model: $path")
+  }
+
+  private def _write_destination(file: ScaffoldFile, policy: ProjectFilePolicy): Option[Path] =
+    if (policy == ProjectFilePolicy.Overwrite || !Files.exists(file.path)) Some(file.path)
+    else if (Files.readString(file.path, StandardCharsets.UTF_8) == file.content) None
+    else Some(file.path.resolveSibling(file.path.getFileName.toString + ".bak"))
+
+  private def _write_scaffold_file(write: ScaffoldWrite): Unit = {
+    write.destination.foreach { path =>
+      Files.createDirectories(path.getParent)
+      Files.writeString(path, write.file.content, StandardCharsets.UTF_8)
+    }
+    if (write.file.executable && Files.exists(write.file.path))
+      write.file.path.toFile.setExecutable(true, false)
+  }
+
+  private def _materialize_legacy(
+    root: Path,
+    component: Path,
+    source: Path,
+    arguments: List[String],
+    generate: (List[String], Path) => Unit
+  ): Unit = {
+    val work = Paths.get("target/cozy-scaffold").toAbsolutePath.normalize()
+    Files.createDirectories(work)
+    val staging = Files.createTempDirectory(work, "legacy-")
+    try {
+      generate(arguments, staging)
+      val dox = source.getFileName.toString.endsWith(".dox")
+      val stream = Files.walk(staging)
+      val files = try stream.iterator.asScala.filter(Files.isRegularFile(_, LinkOption.NOFOLLOW_LINKS)).toVector
+      finally stream.close()
+      val copies = files.map(path => path -> staging.relativize(path)).collect {
+        case (path, relative) if !relative.startsWith("target") && (dox || !relative.startsWith("src/main/scala")) =>
+          path -> component.resolve(relative)
+      }.filterNot { case (_, destination) => _exists(destination) }
+      copies.foreach { case (_, destination) => _require_scaffold_file(root, destination, source) }
+      copies.foreach { case (path, destination) =>
+        Files.createDirectories(destination.getParent)
+        Files.copy(path, destination)
+      }
+    } finally {
+      val stream = Files.walk(staging)
+      try stream.iterator.asScala.toVector.reverse.foreach(Files.deleteIfExists)
+      finally stream.close()
+    }
+  }
+
+  def carSbtProjectRequest(
+    args: List[String],
+    save: Path,
+    model: ModelSelection
+  ): ComponentScaffoldRequest = {
+    val style = ProjectLayoutStyle.create(args)
+    val identity = if (_has_cli_identity(args)) None else _model_identity(model)
+    val legacy = CarScaffoldConfig.create(args, save, style)
+    val scaffold = identity.fold(legacy) { selected =>
+      val projection = selected.projection
+      legacy.copy(
+        componentName = selected.localId.value(),
+        organization = projection.mavenGroupId(),
+        artifactName = projection.mavenArtifactId(),
+        packageName = projection.jvmPackage()
+      )
+    }
+    val init = ComponentInitConfig(save, style, scaffold, scaffold.componentName, identity)
+    ComponentScaffoldRequest(init, ProjectFilePolicy.create(args), CarDependencyVersions.create(args), model)
+  }
+
+  private def _explicit_model(args: List[String]): Option[Path] = {
+    val values = args.zipWithIndex.collect {
+      case (arg, _) if arg.startsWith("--model=") => arg.drop("--model=".length)
+      case ("--model", index) => args.lift(index + 1).filterNot(_.startsWith("-")).getOrElse("")
+    }
+    values match {
+      case Nil => None
+      case value :: Nil if value.trim.nonEmpty =>
+        try Some(CozyRuntime.cliPath(value))
+        catch {
+          case _: InvalidPathException => RAISE.invalidArgumentFault(s"Invalid --model path: $value")
+        }
+      case _ => RAISE.invalidArgumentFault("--model requires exactly one CML file path")
+    }
+  }
+
+  private def _model_identity(model: ModelSelection): Option[CozyProjectYamlConfig.ProjectIdentity] =
+    model match {
+      case ModelSelection.SuppliedCml(source) =>
+        _require_model_source(source)
+        val parsed = KaleidoxModel.load(KaleidoxConfig.default, source.toFile)
+        parsed.takeComponentSubsystemModel.components match {
+          case Vector(component) =>
+            val suffix = "." + component.name.toLowerCase(java.util.Locale.ROOT)
+            component.packageName.filter(_.endsWith(suffix)).flatMap { name =>
+              val candidate = CozyProjectYamlConfig.Config(
+                Map("project.namespace" -> name.stripSuffix(suffix), "project.id" -> component.name), Map.empty
+              )
+              candidate.projectIdentity.toOption.flatten
+            }
+          case _ => None
+        }
+      case _ => None
+    }
 
   private[cozy] def detectSbtVersion(): String = {
     val path = Paths.get("project/build.properties")

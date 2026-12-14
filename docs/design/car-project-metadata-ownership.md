@@ -169,6 +169,25 @@ contract for `car` and `car-sar` layouts. The CAR+SAR root build reads the
 component's `component/project.yaml`; it does not create a second CAR identity
 or dependency-version source.
 
+The supplied CML at the application root owns the editable model contents.
+`build.sbt` prepares a build-only copy under the component's `target/` before
+the Cozy generation task graph reads its source directory. The copy keeps the
+original basename and is refreshed from the root model during generation. The
+same root placement allows CAR and CAR+SAR applications to retain the model
+when the component build moves below `component/`.
+
+A component name and matching declared JVM package can supply the initial
+canonical identity when the caller leaves project identity unspecified. The
+scaffold writes the projected identity once to `project.yaml`. Later CML edits
+change generation input while the build continues to project identity from
+`project.yaml`.
+
+The scaffold resolves its destinations before writing. Authored model admission
+applies independently of the generated-file policy, so overwrite mode cannot
+replace a different root model or write through an alias to the selected input.
+Legacy eager generation runs in a temporary output directory and installs only
+new outputs into the project.
+
 Generated projects do not create `BuildVersion.scala` and do not duplicate
 standard `publish` or `publishLocal` delegation. Those publication tasks are
 owned by `sbt-cozy` when `packaging.kind` is `car` or `sar`.
