@@ -10,6 +10,8 @@ import java.io.IOException
 import java.net.URI
 import java.nio.charset.{CharacterCodingException, StandardCharsets}
 import java.nio.file.{Files, InvalidPathException, LinkOption, Path, Paths}
+import java.text.Normalizer
+import java.util.Locale
 import scala.util.Try
 import scala.collection.JavaConverters._
 
@@ -515,7 +517,9 @@ private[cozy] object CozyScaffold {
     val authored = authoredmodel.toVector ++ documents.map(path => path -> init.save.resolve(path.getFileName))
     val selected = source.toVector ++ documents
     val destinations = authored.map(_._2.normalize())
-    if (destinations.distinct.size != destinations.size)
+    if (destinations.zipWithIndex.exists { case (path, index) =>
+      destinations.take(index).exists(_paths_overlap(path, _))
+    })
       RAISE.invalidArgumentFault("Authored inputs have conflicting destination names")
     val copies = authored.filter { case (input, path) =>
       _require_directory_path(init.save, path.getParent)
@@ -539,8 +543,8 @@ private[cozy] object CozyScaffold {
     val writedestinations = writes.flatMap(_.destination.map(_.normalize()))
     val generated = files.map(_.path.normalize()) ++ writedestinations
     destinations.foreach { path =>
-      if (generated.exists(p => p == path || p.startsWith(path) || path.startsWith(p)) ||
-          (!request.policy.isSkip && component.resolve("src/main/car").normalize().startsWith(path)))
+      if (generated.exists(_paths_overlap(path, _)) ||
+          (!request.policy.isSkip && _portable_path(component.resolve("src/main/car")).startsWith(_portable_path(path))))
         RAISE.invalidArgumentFault(s"Authored destination conflicts with a scaffold path: $path")
     }
     val bundle = request.aiBundle.filterNot(_ => request.policy.isSkip).map { selection =>
@@ -658,6 +662,18 @@ private[cozy] object CozyScaffold {
     catch {
       case _: IOException => RAISE.invalidArgumentFault(s"Document source cannot be read: $path")
     }
+  }
+
+  private def _portable_path(path: Path): Path = {
+    val normalized = Normalizer.normalize(path.toAbsolutePath.normalize().toString, Normalizer.Form.NFD)
+    val folded = normalized.toLowerCase(Locale.ROOT).toUpperCase(Locale.ROOT)
+    Paths.get(Normalizer.normalize(folded, Normalizer.Form.NFD))
+  }
+
+  private[scaffold] def _paths_overlap(left: Path, right: Path): Boolean = {
+    val first = _portable_path(left)
+    val second = _portable_path(right)
+    first.startsWith(second) || second.startsWith(first)
   }
 
   private def _require_generated_path(root: Path, path: Path, sources: Vector[Path], authored: Vector[Path]): Unit = {

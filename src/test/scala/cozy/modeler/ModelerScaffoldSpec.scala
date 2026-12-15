@@ -441,6 +441,98 @@ class ModelerScaffoldSpec extends AnyWordSpec with Matchers with GivenWhenThen w
         }
       }
 
+      "rejects case variants of generated paths before creating either layout" in {
+        Given("authored documents whose names overlap generated files or directories by case")
+        _with_model_work { work =>
+          val build = Files.writeString(work.resolve("BUILD.SBT"), "authored build")
+          val directory = Files.writeString(work.resolve("PROJECT"), "authored directory")
+          Vector("car", "car-sar").foreach { layout =>
+            Vector(false, true).foreach { overwrite =>
+              Vector(build, directory).foreach { document =>
+                val root = work.resolve(s"generated-$layout-$overwrite-${document.getFileName}")
+                val policy = if (overwrite) Vector("--overwrite-project-files") else Vector.empty
+                When("initialization preflights a fresh destination")
+                val failure = intercept[Exception] {
+                  _initialize_ai(root, Vector("--kind", layout, "--phase", document.toString) ++ policy)
+                }
+                Then("the destination is absent and both source documents are unchanged")
+                failure.getMessage should include ("Authored destination conflicts with a scaffold path")
+                failure.getMessage should include (document.getFileName.toString)
+                Files.exists(root) shouldBe false
+                Files.readString(build) shouldBe "authored build"
+                Files.readString(directory) shouldBe "authored directory"
+              }
+            }
+          }
+        }
+      }
+
+      "rejects authored names differing only by case before creating either layout" in {
+        Given("two authored documents with case-variant basenames in separate directories")
+        _with_model_work { work =>
+          val first = Files.createDirectories(work.resolve("first"))
+          val second = Files.createDirectories(work.resolve("second"))
+          val phase = Files.writeString(first.resolve("Phase.md"), "phase content")
+          val checklist = Files.writeString(second.resolve("phase.md"), "checklist content")
+          Vector("car", "car-sar").foreach { layout =>
+            Vector(false, true).foreach { overwrite =>
+              val root = work.resolve(s"authored-$layout-$overwrite")
+              val policy = if (overwrite) Vector("--overwrite-project-files") else Vector.empty
+              When("initialization preflights both documents")
+              val failure = intercept[Exception] {
+                _initialize_ai(root, Vector("--kind", layout, "--phase", phase.toString,
+                  "--checklist", checklist.toString) ++ policy)
+              }
+              Then("the destination is absent and both inputs retain their content")
+              failure.getMessage should include ("Authored inputs have conflicting destination names")
+              Files.exists(root) shouldBe false
+              Files.readString(phase) shouldBe "phase content"
+              Files.readString(checklist) shouldBe "checklist content"
+            }
+          }
+        }
+      }
+
+      "rejects Unicode-equivalent authored and generated destinations before writes" in {
+        Given("authored names that fold to generated or other authored names")
+        _with_model_work { work =>
+          val first = Files.createDirectories(work.resolve("unicode-first"))
+          val second = Files.createDirectories(work.resolve("unicode-second"))
+          val build = Files.writeString(first.resolve("build.ſbt"), "authored build")
+          val pairs = Vector(("phase-Σ.md", "phase-ς.md"), ("phase-ß.md", "phase-SS.md"),
+            ("phase-é.md", "phase-e\u0301.md"))
+          val documents = pairs.map { case (left, right) =>
+            Files.writeString(first.resolve(left), "first document") ->
+              Files.writeString(second.resolve(right), "second document")
+          }
+          Vector("car", "car-sar").foreach { layout =>
+            Vector(false, true).foreach { overwrite =>
+              val policy = if (overwrite) Vector("--overwrite-project-files") else Vector.empty
+              val buildroot = work.resolve(s"unicode-build-$layout-$overwrite")
+              When("a generated path aliases an authored destination")
+              val buildfailure = intercept[Exception] {
+                _initialize_ai(buildroot, Vector("--kind", layout, "--phase", build.toString) ++ policy)
+              }
+              Then("the conflict is diagnosed before creating the project")
+              buildfailure.getMessage should include ("Authored destination conflicts with a scaffold path")
+              Files.exists(buildroot) shouldBe false
+              Files.readString(build) shouldBe "authored build"
+              documents.zipWithIndex.foreach { case ((phase, checklist), index) =>
+                val root = work.resolve(s"unicode-authored-$layout-$overwrite-$index")
+                val failure = intercept[Exception] {
+                  _initialize_ai(root, Vector("--kind", layout, "--phase", phase.toString,
+                    "--checklist", checklist.toString) ++ policy)
+                }
+                failure.getMessage should include ("Authored inputs have conflicting destination names")
+                Files.exists(root) shouldBe false
+                Files.readString(phase) shouldBe "first document"
+                Files.readString(checklist) shouldBe "second document"
+              }
+            }
+          }
+        }
+      }
+
       "rejects collisions and invalid options before touching the destination" in {
         Given("documents with colliding names and scaffold paths")
         _with_model_work { work =>
@@ -494,6 +586,31 @@ class ModelerScaffoldSpec extends AnyWordSpec with Matchers with GivenWhenThen w
     }
 
     "install an explicitly selected Toolchain AI bundle" which {
+      "reject a Unicode-equivalent authored destination before installing the bundle" in {
+        Given("a pinned bundle and a document whose name aliases AGENTS.md")
+        _with_model_work { work =>
+          val archive = work.resolve("toolchain.zip")
+          val digest = _ai_archive(archive)
+          val phase = Files.writeString(work.resolve("AGENTſ.md"), "authored instructions")
+          Vector("car", "car-sar").foreach { layout =>
+            Vector(false, true).foreach { overwrite =>
+              val root = work.resolve(s"unicode-ai-$layout-$overwrite")
+              val policy = if (overwrite) Vector("--overwrite-project-files") else Vector.empty
+              When("the selected bundle and document are preflighted together")
+              val failure = intercept[Exception] {
+                _initialize_ai(root, Vector("--kind", layout, "--phase", phase.toString) ++
+                  _ai_options(archive, digest) ++ policy)
+              }
+              Then("the conflict is diagnosed without creating the project or changing inputs")
+              failure.getMessage should include ("Destination conflicts with a scaffold path or selected input")
+              Files.exists(root) shouldBe false
+              Files.readString(phase) shouldBe "authored instructions"
+              Files.exists(archive) shouldBe true
+            }
+          }
+        }
+      }
+
       "keep build and metadata identical across independent document and AI selections" in {
         Given("one authored model, two linked documents, and a pinned fixture bundle")
         _with_model_work { work =>

@@ -173,14 +173,14 @@ private[cozy] object CozyScaffoldAiBundle {
     val protectedinputs = Vector(selection.archive) ++ selection.configPath.toVector
     val destinations = files.map(file => root.resolve(file.relative))
     scaffoldWrites.foreach { path =>
-      if (protectedinputs.exists(input => _overlaps(input, path) || _aliases(input, path)))
+      if (protectedinputs.exists(input => CozyScaffold._paths_overlap(input, path) || _aliases(input, path)))
         _invalid(s"Scaffold destination conflicts with an AI bundle input: $path")
     }
     destinations.zipWithIndex.foreach { case (path, index) =>
       val reservedfiles = scaffoldFiles ++ destinations.take(index)
-      val conflict = reservedfiles.exists(other => _overlaps(path, other) || _aliases(path, other)) ||
-        scaffoldDirs.exists(other => _overlaps(path, other)) ||
-        (sources ++ protectedinputs).exists(other => _overlaps(path, other) || _aliases(path, other))
+      val conflict = reservedfiles.exists(other => CozyScaffold._paths_overlap(path, other) || _aliases(path, other)) ||
+        scaffoldDirs.exists(other => CozyScaffold._paths_overlap(path, other)) ||
+        (sources ++ protectedinputs).exists(other => CozyScaffold._paths_overlap(path, other) || _aliases(path, other))
       if (conflict)
         _invalid(s"Destination conflicts with a scaffold path or selected input: $path")
       val parents = _ancestors(path).dropRight(1)
@@ -441,12 +441,6 @@ private[cozy] object CozyScaffoldAiBundle {
   private def _require_directories(paths: Vector[Path]): Unit = paths.foreach { path =>
     if (_exists(path) && !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS))
       _invalid(s"Unsafe directory component in AI bundle path: $path")
-  }
-
-  private def _overlaps(left: Path, right: Path): Boolean = {
-    val first = Paths.get(left.toAbsolutePath.normalize().toString.toLowerCase(Locale.ROOT))
-    val second = Paths.get(right.toAbsolutePath.normalize().toString.toLowerCase(Locale.ROOT))
-    first.startsWith(second) || second.startsWith(first)
   }
 
   private def _aliases(left: Path, right: Path): Boolean =

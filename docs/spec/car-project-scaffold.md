@@ -55,6 +55,14 @@ skips installation. Relative Markdown links are checked against the resulting
 project inventory and existing paths; unresolved targets are reported without
 rewriting content or importing additional files.
 
+Destination collision checks use Unicode canonical decomposition, followed by
+locale-independent lowercase and uppercase mapping and another decomposition,
+for names on every platform, including file and parent-directory overlaps.
+This conservative comparison protects authored
+inputs before any project files are made, including on filesystems that treat
+different Unicode spellings as the same name. Imported filenames and contents
+retain their original form.
+
 ## Optional Toolchain AI Bundle
 
 Use `cozy init component --ai --ai-bundle <archive.zip> --ai-bundle-sha256 <sha256>`
