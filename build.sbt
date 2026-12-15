@@ -44,25 +44,25 @@ organization := "org.simplemodeling"
 
 name := "cozy"
 
-version := "0.3.3-SNAPSHOT"
+version := "0.3.3"
 
 // Generated-project defaults. Keep every scaffolded version here so release
 // preparation has one authoritative inventory.
 lazy val scaffoldSbtVersion = "1.9.7"
 
-lazy val sbtCozyVersion = "0.1.18-SNAPSHOT"
+lazy val sbtCozyVersion = "0.1.18"
 
 lazy val scaffoldScalaVersion = "3.3.8"
 
-lazy val scaffoldCozyVersion = "0.3.1"
+lazy val scaffoldCozyVersion = "0.3.3"
 
-lazy val scaffoldInitialVersion = "0.0.1-SNAPSHOT"
+lazy val scaffoldInitialVersion = "0.0.1"
 
 lazy val scaffoldTextusUserAccountVersion = "0.1.4"
 
-lazy val cncfVersion = "0.5.3-SNAPSHOT"
+lazy val cncfVersion = "0.5.6"
 
-lazy val simpleModelingModelVersion = "0.2.0"
+lazy val simpleModelingModelVersion = "0.2.2"
 
 lazy val cncfCollaboratorApiVersion = "0.2.0"
 
@@ -109,7 +109,7 @@ resolvers += "SimpleModeling.org" at "https://www.simplemodeling.org/repository/
 // resolvers += "Asami Maven Repository" at "http://www.asamioffice.com/maven"
 
 // override arcadia
-libraryDependencies += "org.goldenport" %% "goldenport-scala-lib" % "2.3.32-SNAPSHOT"
+libraryDependencies += "org.goldenport" %% "goldenport-scala-lib" % "2.3.32"
 
 // override kaleidox
 libraryDependencies += "org.goldenport" %% "goldenport-record" % "2.2.5"
@@ -118,12 +118,12 @@ libraryDependencies += "org.goldenport" %% "goldenport-record" % "2.2.5"
 // libraryDependencies += "org.goldenport" %% "goldenport-sexpr" % "2.0.13"
 
 // override kaleidox
-libraryDependencies += "org.smartdox" %% "smartdox" % "2.4.19-SNAPSHOT"
+libraryDependencies += "org.smartdox" %% "smartdox" % "2.4.19"
 
-libraryDependencies += "org.goldenport" %% "kaleidox" % "0.6.20-SNAPSHOT"
+libraryDependencies += "org.goldenport" %% "kaleidox" % "0.6.20"
 
 val simplemodelerVersion =
-  sys.props.getOrElse("simplemodeler.version", sys.env.getOrElse("SIMPLEMODELER_VERSION", "1.1.28-SNAPSHOT"))
+  sys.props.getOrElse("simplemodeler.version", sys.env.getOrElse("SIMPLEMODELER_VERSION", "1.1.28"))
 
 libraryDependencies ++= {
   validateCozySimpleModelerDevelopment.value
