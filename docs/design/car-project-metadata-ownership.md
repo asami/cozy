@@ -169,6 +169,54 @@ contract for `car` and `car-sar` layouts. The CAR+SAR root build reads the
 component's `component/project.yaml`; it does not create a second CAR identity
 or dependency-version source.
 
+The supplied CML at the application root owns the editable model contents.
+`build.sbt` prepares a build-only copy under the component's `target/` before
+the Cozy generation task graph reads its source directory. The copy keeps the
+original basename and is refreshed from the root model during generation. The
+same root placement allows CAR and CAR+SAR applications to retain the model
+when the component build moves below `component/`.
+
+A component name and matching declared JVM package can supply the initial
+canonical identity when the caller leaves project identity unspecified. The
+scaffold writes the projected identity once to `project.yaml`. Later CML edits
+change generation input while the build continues to project identity from
+`project.yaml`.
+
+The scaffold resolves its destinations before writing. Authored model admission
+applies independently of the generated-file policy, so overwrite mode cannot
+replace a different root model or write through an alias to the selected input.
+Legacy eager generation runs in a temporary output directory and installs only
+new outputs into the project.
+
+Imported Phase and Checklist documents remain authored root files. Their
+basenames and bytes are independent of project identity and AI installation.
+The scaffold checks their destinations alongside generated files before writes
+and reports unresolved relative references without taking ownership of linked
+external material.
+
+The Toolchain owns the optional AI release, its archive pin, instructions and
+wrapper. An explicit `cozy init component --ai` supplies the installation
+decision independently of the model, documents and build. Cozy verifies the
+selected archive and checks its destinations against authored inputs, generated
+files and planned backups before writing. Both scaffold layouts install the
+same admitted bytes under the application root. Existing AI files can be reused
+when their bytes and permissions agree with the release. The installation path
+creates missing files and preserves existing permissions.
+
+The project-local `.cozy/ai-bundle.json` records release attribution and the
+exact archive digest. CAR metadata and dependency versions remain owned by
+`project.yaml`. The installed wrapper is available for a later explicit
+invocation using separately supplied runtime inputs. Host credentials and
+trust remain under host ownership.
+
+The four combinations of document import and explicit AI installation share the
+same model, generated build and project metadata boundary. Documents and bundle
+assets add project-local inputs; neither owns component identity or build
+dependencies. Initialization installs these files without invoking the wrapper
+or starting application services. Generation, build and application runtime
+are subsequent operations with their own inputs and evidence. Toolchain
+integration acceptance is independent of the scaffold and build outcomes.
+
 Generated projects do not create `BuildVersion.scala` and do not duplicate
 standard `publish` or `publishLocal` delegation. Those publication tasks are
 owned by `sbt-cozy` when `packaging.kind` is `car` or `sar`.

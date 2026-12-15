@@ -306,33 +306,9 @@ class Cozy(
         val save = _save_path(rest).getOrElse {
           RAISE.invalidArgumentFault("Missing --save for car-sbt-project")
         }
-        val policy = Cozy.ProjectFilePolicy.create(rest)
-        val versions = Cozy.CarDependencyVersions.create(rest)
-        val style = Cozy.ProjectLayoutStyle.create(rest)
-        val scaffold = Cozy.CarScaffoldConfig.create(rest, save, style)
-        val replargs = _without_car_scaffold_args(_without_style_args(_without_project_file_policy_args(rest)))
-        val modelargs = _without_save_args(replargs)
-        val normalizedmodelargs = _normalize_first_positional_path(modelargs)
-        val modelpath = normalizedmodelargs.find(!_.startsWith("-")).map(Paths.get(_))
-        val projectsave = _project_save_path(style, save)
-        if (normalizedmodelargs.exists(!_.startsWith("-"))) {
-          val generatedargs = normalizedmodelargs ++ List("--save", projectsave.toString)
-          val repl = (Vector("modeler-scala") ++ _convert_args(generatedargs)).mkString(" ")
-          val c = _operation_call(Array(repl))
-          interpreter.execute(c)
-          _delete_directory(projectsave.resolve("target"))
-          if (!modelpath.exists(_.getFileName.toString.endsWith(".dox"))) {
-            _delete_directory(projectsave.resolve("src/main/scala"))
-          }
-        }
-        style match {
-          case CozyScaffold.ProjectLayoutStyle.CarOnly =>
-            _materialize_car_sbt_project(save, policy, versions, scaffold, modelpath)
-          case CozyScaffold.ProjectLayoutStyle.CarSar =>
-            _materialize_car_sar_sbt_project(save, policy, versions, scaffold, modelpath)
-        }
-        val init = Cozy.ComponentInitConfig(save, style, scaffold, scaffold.componentName)
-        _materialize_car_project_yaml(projectsave, policy, versions, init)
+        val model = _car_project_model(rest)
+        val request = CozyScaffold.carSbtProjectRequest(rest, save, model)
+        CozyScaffold.initialize(request, _generate_legacy_scaffold_model)
         true
       case _ =>
         false
@@ -620,17 +596,8 @@ class Cozy(
   private def _execute_init(args: Array[String]): Boolean =
     _leading_command(args) match {
       case Some(("init", "component" :: rest)) =>
-        val init = Cozy.ComponentInitConfig.create(rest)
-        val policy = Cozy.ProjectFilePolicy.create(rest)
-        val versions = Cozy.CarDependencyVersions.create(rest)
-        init.style match {
-          case CozyScaffold.ProjectLayoutStyle.CarOnly =>
-            _materialize_car_sbt_project(init.save, policy, versions, init.scaffold, None)
-            _materialize_car_project_yaml(init.save, policy, versions, init)
-          case CozyScaffold.ProjectLayoutStyle.CarSar =>
-            _materialize_car_sar_sbt_project(init.save, policy, versions, init.scaffold, None)
-            _materialize_car_project_yaml(init.save.resolve("component"), policy, versions, init)
-        }
+        val request = CozyScaffold.initRequest(rest)
+        CozyScaffold.initialize(request, _generate_legacy_scaffold_model)
         true
       case Some(("init", other :: _)) =>
         RAISE.invalidArgumentFault(s"Unsupported init target: ${other}")
@@ -781,329 +748,57 @@ class Cozy(
   private def _save_path(args: List[String]): Option[Path] =
     Cozy._save_path(args)
 
-  private def _without_save_args(args: List[String]): List[String] = args match {
-    case Nil => Nil
-    case x :: xs if x == "--save" => xs.drop(1)
-    case x :: xs if x.startsWith("--save=") => _without_save_args(xs)
-    case x :: xs => x :: _without_save_args(xs)
+  private def _car_project_model(args: List[String]): CozyScaffold.ModelSelection = {
+    import CozyScaffold.ModelSelection
+    val remaining = _car_model_args(args)
+    if (remaining.exists(arg => arg == "--model" || arg.startsWith("--model=")))
+      RAISE.invalidArgumentFault("car-sbt-project takes the model file as a positional argument")
+    _positional_model_index(remaining, 0) match {
+      case None => ModelSelection.Sample
+      case Some(index) =>
+        val value = remaining(index)
+        if (value.trim.isEmpty)
+          RAISE.invalidArgumentFault("The positional model path is empty")
+        val source = try Cozy._cli_path(value)
+        catch {
+          case _: java.nio.file.InvalidPathException => RAISE.invalidArgumentFault(s"Invalid model path: $value")
+        }
+        if (CozyScaffold.isCmlSource(source)) ModelSelection.SuppliedCml(source)
+        else ModelSelection.Legacy(source, remaining.updated(index, source.toString))
+    }
   }
 
-  private def _without_project_file_policy_args(args: List[String]): List[String] =
+  private def _car_model_args(args: List[String]): List[String] =
     args match {
       case Nil => Nil
-      case x :: xs if Cozy.CarDependencyVersions.isFlagOption(x) =>
-        _without_project_file_policy_args(xs.drop(1))
-      case x :: xs if Cozy.ProjectFilePolicy.isFlagOption(x) =>
-        _without_project_file_policy_args(xs)
-      case x :: xs if Cozy.ProjectLayoutStyle.isFlagOption(x) =>
-        _without_project_file_policy_args(xs.drop(1))
-      case x :: xs if Cozy.ProjectFilePolicy.isInlineOption(x) || Cozy.CarDependencyVersions.isInlineOption(x) || Cozy.ProjectLayoutStyle.isInlineOption(x) =>
-        _without_project_file_policy_args(xs)
-      case x :: xs =>
-        x :: _without_project_file_policy_args(xs)
+      case arg :: rest =>
+        val key = arg.takeWhile(_ != '=')
+        if (Cozy.ProjectFilePolicy.isFlagOption(key) || Cozy.CarScaffoldConfig.isSwitchOption(key))
+          _car_model_args(rest)
+        else if (key == "--save" || Cozy.ProjectLayoutStyle.isFlagOption(key) ||
+            Cozy.CarDependencyVersions.isFlagOption(key) || Cozy.CarScaffoldConfig.isFlagOption(key))
+          _car_model_args(if (arg == key) rest.drop(1) else rest)
+        else arg :: _car_model_args(rest)
     }
 
-  private def _without_style_args(args: List[String]): List[String] =
+  @annotation.tailrec
+  private def _positional_model_index(args: List[String], index: Int): Option[Int] =
     args match {
-      case Nil => Nil
-      case x :: xs if Cozy.ProjectLayoutStyle.isFlagOption(x) =>
-        _without_style_args(xs.drop(1))
-      case x :: xs if Cozy.ProjectLayoutStyle.isInlineOption(x) =>
-        _without_style_args(xs)
-      case x :: xs =>
-        x :: _without_style_args(xs)
+      case Nil => None
+      case arg :: value :: rest if arg.startsWith("--") && !arg.contains("=") && !value.startsWith("-") =>
+        _positional_model_index(rest, index + 2)
+      case arg :: rest if arg.startsWith("-") =>
+        _positional_model_index(rest, index + 1)
+      case _ => Some(index)
     }
 
-  private def _without_car_scaffold_args(args: List[String]): List[String] =
-    args match {
-      case Nil => Nil
-      case x :: xs if Cozy.CarScaffoldConfig.isFlagOption(x) =>
-        _without_car_scaffold_args(xs.drop(1))
-      case x :: xs if Cozy.CarScaffoldConfig.isSwitchOption(x) =>
-        _without_car_scaffold_args(xs)
-      case x :: xs if Cozy.CarScaffoldConfig.isInlineOption(x) =>
-        _without_car_scaffold_args(xs)
-      case x :: xs =>
-        x :: _without_car_scaffold_args(xs)
-    }
-
-  private def _project_save_path(style: Cozy.ProjectLayoutStyle, save: Path): Path =
-    style match {
-      case CozyScaffold.ProjectLayoutStyle.CarOnly => save
-      case CozyScaffold.ProjectLayoutStyle.CarSar => save.resolve("component")
-    }
-
-  private def _materialize_car_project_yaml(
-    dir: Path,
-    policy: Cozy.ProjectFilePolicy,
-    versions: Cozy.CarDependencyVersions,
-    init: Cozy.ComponentInitConfig
-  ): Unit =
-    if (!policy.isSkip)
-      _write_project_file(
-        dir.resolve("project.yaml"),
-        Cozy._car_project_yaml(init, versions),
-        policy
-      )
-
-  private def _materialize_car_sbt_project(
-    dir: Path,
-    policy: Cozy.ProjectFilePolicy,
-    versions: Cozy.CarDependencyVersions,
-    scaffold: Cozy.CarScaffoldConfig,
-    modelpath: Option[Path] = None
-  ): Unit = {
-    if (policy.isSkip)
-      return
-    Files.createDirectories(dir)
-    _write_project_file(
-      dir.resolve("build.sbt"),
-      Cozy._car_build_sbt(versions, scaffold),
-      policy
-    )
-    val projectdir = dir.resolve("project")
-    Files.createDirectories(projectdir)
-    _write_project_file(
-      projectdir.resolve("build.properties"),
-      s"sbt.version=${Cozy._detect_sbt_version()}",
-      policy
-    )
-    _write_project_file(
-      projectdir.resolve("plugins.sbt"),
-      Cozy._car_plugins_sbt(),
-      policy
-    )
-    _write_project_file(
-      projectdir.resolve("ProjectYamlBuild.scala"),
-      Cozy._car_project_yaml_build_scala(),
-      policy
-    )
-    val cozydir = dir.resolve("src/main/cozy")
-    Files.createDirectories(cozydir)
-    val samplemodel = cozydir.resolve(scaffold.modelFileName)
-    val modelcontent = modelpath.filter(Files.exists(_)).
-      map(Files.readString(_, StandardCharsets.UTF_8)).
-      getOrElse(Cozy._car_sample_cml(scaffold))
-    _write_project_file(
-      samplemodel,
-      modelcontent,
-      policy
-    )
-    val cardir = dir.resolve("src/main/car")
-    Files.createDirectories(cardir)
-    val webdir = dir.resolve("src/main/web-inf")
-    Files.createDirectories(webdir)
-    _write_project_file(
-      webdir.resolve("web.yaml"),
-      Cozy._car_web_app_yaml(scaffold),
-      policy
-    )
-    _write_project_file(
-      webdir.resolve("form.yaml"),
-      Cozy._car_web_descriptor_yaml(modelpath, scaffold),
-      policy
-    )
-    if (modelpath.isEmpty) {
-      val impldir = dir.resolve(scaffold.scalaPackageDir("src/main/scala")).resolve("impl")
-      Files.createDirectories(impldir)
-      _write_project_file(
-        impldir.resolve("ComponentFactory.scala"),
-        Cozy._car_component_factory_source(scaffold),
-        policy
-      )
-    }
-    if (scaffold.gitignore)
-      _write_project_file(dir.resolve(".gitignore"), Cozy._car_gitignore(), policy)
-    if (scaffold.readme)
-      _write_project_file(dir.resolve("README.md"), Cozy._car_readme(scaffold), policy)
-    if (scaffold.tests) {
-      val testdir = dir.resolve(scaffold.scalaPackageDir("src/test/scala"))
-      Files.createDirectories(testdir)
-      _write_project_file(
-        testdir.resolve("ComponentFactorySpec.scala"),
-        Cozy._car_component_factory_spec_source(scaffold),
-        policy
-      )
-    }
-    val bindir = dir.resolve("bin")
-    Files.createDirectories(bindir)
-    _write_executable_project_file(
-      bindir.resolve("launcher"),
-      Cozy._car_launcher_script(),
-      policy
-    )
-    val scriptsdir = dir.resolve("scripts")
-    Files.createDirectories(scriptsdir)
-    _write_project_file(
-      scriptsdir.resolve("cncf-common.sh"),
-      Cozy._car_cncf_common_script(versions),
-      policy
-    )
-    _write_executable_project_file(
-      scriptsdir.resolve("update-runtime-classpath.sh"),
-      Cozy._car_update_runtime_classpath_script(),
-      policy
-    )
-    _write_executable_project_file(
-      scriptsdir.resolve("run-server.sh"),
-      Cozy._car_run_server_script(),
-      policy
-    )
-    _write_executable_project_file(
-      scriptsdir.resolve("run-server-debug.sh"),
-      Cozy._car_run_server_debug_script(),
-      policy
-    )
+  private def _generate_legacy_scaffold_model(args: List[String], staging: Path): Unit = {
+    val generatedargs = args ++ List("--save", staging.toString)
+    val repl = (Vector("modeler-scala") ++ _convert_args(generatedargs)).mkString(" ")
+    interpreter.execute(_operation_call(Array(repl)))
+    ()
   }
 
-  private def _materialize_car_sar_sbt_project(
-    dir: Path,
-    policy: Cozy.ProjectFilePolicy,
-    versions: Cozy.CarDependencyVersions,
-    scaffold: Cozy.CarScaffoldConfig,
-    modelpath: Option[Path] = None
-  ): Unit = {
-    if (policy.isSkip)
-      return
-    val appname = scaffold.artifactName
-    Files.createDirectories(dir)
-    _write_project_file(
-      dir.resolve("README.md"),
-      Cozy._car_sar_readme(scaffold),
-      policy
-    )
-    _write_project_file(
-      dir.resolve("build.sbt"),
-      Cozy._car_sar_build_sbt(scaffold, versions),
-      policy
-    )
-    val projectdir = dir.resolve("project")
-    Files.createDirectories(projectdir)
-    _write_project_file(
-      projectdir.resolve("build.properties"),
-      s"sbt.version=${Cozy._detect_sbt_version()}",
-      policy
-    )
-    _write_project_file(
-      projectdir.resolve("plugins.sbt"),
-      Cozy._car_plugins_sbt(),
-      policy
-    )
-    _write_project_file(
-      projectdir.resolve("ProjectYamlBuild.scala"),
-      Cozy._car_project_yaml_build_scala(),
-      policy
-    )
-
-    val componentdir = dir.resolve("component")
-    val cozydir = componentdir.resolve(s"src/main/cozy")
-    Files.createDirectories(cozydir)
-    val samplemodel = cozydir.resolve(scaffold.modelFileName)
-    val modelcontent = modelpath.filter(Files.exists(_)).
-      map(Files.readString(_, StandardCharsets.UTF_8)).
-      getOrElse(Cozy._car_sar_sample_cml(scaffold))
-    _write_project_file(samplemodel, modelcontent, policy)
-    val cardir = componentdir.resolve("src/main/car")
-    Files.createDirectories(cardir)
-    val webdir = componentdir.resolve("src/main/web-inf")
-    Files.createDirectories(webdir)
-    _write_project_file(
-      webdir.resolve("web.yaml"),
-      Cozy._car_web_app_yaml(scaffold),
-      policy
-    )
-    _write_project_file(
-      webdir.resolve("form.yaml"),
-      Cozy._car_web_descriptor_yaml(modelpath, scaffold),
-      policy
-    )
-    _write_project_file(
-      componentdir.resolve("src/main/resources/.keep"),
-      "",
-      policy
-    )
-    _write_project_file(
-      componentdir.resolve("src/test/scala/.keep"),
-      "",
-      policy
-    )
-
-    val subsystemdir = dir.resolve("subsystem")
-    Files.createDirectories(subsystemdir)
-    _write_project_file(
-      subsystemdir.resolve("subsystem-descriptor.yaml"),
-      Cozy._car_sar_subsystem_descriptor_yaml(scaffold),
-      policy
-    )
-    _write_project_file(
-      subsystemdir.resolve("src/main/resources/.keep"),
-      "",
-      policy
-    )
-    _write_project_file(
-      subsystemdir.resolve("src/test/scala/.keep"),
-      "",
-      policy
-    )
-    val repositorydir = dir.resolve("repository.d")
-    Files.createDirectories(repositorydir)
-    _write_project_file(
-      repositorydir.resolve("README.md"),
-      Cozy._car_sar_repository_d_readme(appname),
-      policy
-    )
-    val scriptsdir = subsystemdir.resolve("scripts")
-    Files.createDirectories(scriptsdir)
-    _write_project_file(
-      scriptsdir.resolve("README.md"),
-      Cozy._car_sar_scripts_readme(appname),
-      policy
-    )
-  }
-
-  private def _write_project_file(
-    path: Path,
-    content: String,
-    policy: Cozy.ProjectFilePolicy
-  ): Unit =
-    policy match {
-      case CozyScaffold.ProjectFilePolicy.Skip =>
-        Unit
-      case CozyScaffold.ProjectFilePolicy.Overwrite =>
-        _write_text(path, content)
-      case CozyScaffold.ProjectFilePolicy.Default =>
-        if (!Files.exists(path))
-          _write_text(path, content)
-        else if (Files.readString(path, StandardCharsets.UTF_8) == content)
-          Unit
-        else
-          _write_text(Paths.get(path.toString + ".bak"), content)
-    }
-
-  private def _write_executable_project_file(
-    path: Path,
-    content: String,
-    policy: Cozy.ProjectFilePolicy
-  ): Unit = {
-    _write_project_file(path, content, policy)
-    if (Files.exists(path))
-      path.toFile.setExecutable(true, false)
-  }
-
-  private def _delete_directory(path: Path): Unit =
-    if (Files.exists(path)) {
-      val stream = Files.walk(path)
-      try {
-        stream.iterator.asScala.toVector.reverse.foreach(Files.deleteIfExists)
-      } finally {
-        stream.close()
-      }
-    }
-
-  private def _write_text(path: Path, content: String): Unit = {
-    Option(path.getParent).foreach(Files.createDirectories(_))
-    Files.writeString(path, content, StandardCharsets.UTF_8)
-  }
 }
 
 object Cozy {

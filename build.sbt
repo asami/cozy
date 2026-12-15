@@ -231,14 +231,14 @@ exportClasspath := {
   println(s"Classpath written to: $out")
 }
 
-cozyExportRuntimeClasspath := {
+cozyExportRuntimeClasspath := Def.task {
   val file = target.value / "cozy.d" / "runtime-classpath.txt"
   IO.createDirectory(file.getParentFile)
   val classpath = (Runtime / fullClasspath).value.map(_.data.getAbsolutePath).mkString(java.io.File.pathSeparator)
   IO.write(file, classpath + "\n")
   IO.write(file.getParentFile / "runtime-version.txt", version.value + "\n")
   file
-}
+}.triggeredBy(Compile / compile).value
 
 Compile / packageBin := (Compile / packageBin).dependsOn(exportClasspath).value
 

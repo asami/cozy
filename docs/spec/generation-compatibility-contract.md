@@ -91,13 +91,14 @@ loaded Scala version (`1.1.26-SNAPSHOT` and `2.12.18` for the current default
 development build). These are settings-initialization checks, not source-text
 inference. Selected mode uses a source project dependency for compile/runtime
 and excludes the published `simplemodeler_2.12` implementation, including
-transitive copies. Unset mode adds no backend exclusion. Before invoking the
-Cozy CLI development launcher, the producer must prepare
-`cozyExportRuntimeClasspath`; the running generator must have exactly one
-class resource owned by the selected source's `target` output. Provenance,
-actual generated-source compilation, and specifications remain required to
-establish development compatibility. The directory itself supplies no proof.
-The executable selection and class-origin contract is
+transitive copies. Unset mode adds no backend exclusion. Cozy refreshes the
+development runtime classpath after main compilation. The
+`cozyExportRuntimeClasspath` task remains available for an explicit refresh.
+The running generator must have exactly one class resource owned by the selected
+source's `target` output. Provenance, actual generated-source compilation, and
+specifications remain required to establish development compatibility. The
+directory itself supplies no proof. The executable selection and class-origin
+contract is
 [`CozySimpleModelerDevelopmentBuildSpec`](../../src/test/scala/cozy/modeler/CozySimpleModelerDevelopmentBuildSpec.scala).
 
 For CAR/SAR generation, sbt-cozy must reject a project missing its CNCF

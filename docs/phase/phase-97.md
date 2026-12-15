@@ -1,67 +1,66 @@
-# Phase 97 — SalesOrder CQRS generation and CNCF handoff
+# Phase 97 — Initialize a Textus component from CML with optional AI tools
 
 status=planned
 execution_started=false
 
-Planned: 2026-12-12 JST
-
+Planned: 2026-12-14
 Progress: [Phase 97 checklist](phase-97-checklist.md)
-
-Scope: Cozy producer delivery for the separate SalesOrder example. Item Catalog
-remains the independent minimum sample and the first Takumi delivery. This
-phase does not change its schedule, alter the current demo release, or move
-existing phase priorities.
+Baseline: [CAR project scaffold](../spec/car-project-scaffold.md)
+Consumer: textus-toolchain-runner Phase 1 (Takumi Item Catalog)
 
 ## Goal
 
-Use a SalesOrder root that owns two SalesOrderItem lines to qualify model
-generation for a named domain command and separate summary/detail Views.
-Deliver the typed generator output necessary for an existing CNCF runtime to
-execute the command and consume the read-side contract. Reuse the
-[aggregate/View AST](../design/aggregate-view-ast-contract.md) and the closed
-[Phase 76 producer boundary](phase-76.md); the planned
-[Phase 51 Flutter projection](phase-51.md) is neither reopened nor a prerequisite.
+Extend `cozy init component` so a developer can generate a buildable Textus
+project, import development documents and optionally install project-local AI
+tools. A component can serve as the application. Keep one entry point, with
+no new `init project` command or `--type textus` requirement.
 
-## P97-01 — Establish the generated baseline
+## Planned interface
 
-Admit the smallest SalesOrder CML fixture: order-local line identity, a nested
-ordered collection, one named changeLineQuantity command, and independent
-summary/detail View declarations. Keep order lines inside the root and do not
-generate independent line CRUD. Verify parse, normalized semantics, generated
-Scala, codecs and compile. Distinguish unsupported CML, missing generator
-behavior, and use of unsupported runtime versions.
+```sh
+cozy init component --model takumi-item-catalog.cml \
+  --phase phase-1.md --checklist phase-1-checklist.md \
+  --ai --save=./takumi-item-catalog
+```
 
-## P97-02 — Generate one named business command binding
+| Input | Contract |
+| --- | --- |
+| `--save` | Required destination. Retain existing project file policies. |
+| `--kind` | Preserve CLI and config precedence, with `car` as the default and `car-sar` supported. |
+| `--model` | Use the supplied CML for the build. Generate the existing sample only when omitted. |
+| `--phase`, `--checklist` | Import each supplied file under its original name at the project root. Omit absent files. Preserve links and report unresolved references. |
+| `--ai` | Opt in to project-local AI assets. Off by default, including when both documents are present. |
 
-Qualify a public, typed operation that binds the order ID, line number and
-quantity to an explicit existing Aggregate command port. Address the Cozy-side
-gap where conventional update generation does not automatically expose an
-arbitrary named Aggregate command. Reuse a supported declared operation path
-where possible; add only the necessary reusable generator capability. A command
-declaration alone must not imply an executable method body. Preserve existing
-conventional update generation; reject missing, ambiguous or unsupported
-bindings explicitly rather than route to generic Entity CRUD. Keep the keyed
-line replacement, domain rule and unchanged field checks at the declared domain
-operation boundary; do not synthesize arbitrary business logic.
+Providing documents never starts a workflow. An external AI environment can
+consume them without installing the bundled tools. Initialization needs
+neither Codex authentication nor a running AI provider.
 
-## P97-03 — Generate the read and Display handoff
+## Planned Steps
 
-Use independent named summary/detail read contracts. Qualify the typed source
-fields and preserve stable order identity and line ordering. Keep the calculated
-total a declared server-owned read mapping; use an explicit typed mapping when
-required rather than invent CML expression semantics. Reuse the existing typed
-Display ABI to deliver the producer output or explicit binding point. The
-Display does formatting and presentation, not arithmetic or persistence.
+1. P97-01 — Share the model-aware scaffold path with `car-sbt-project`. Preserve
+   existing commands, config, layouts and generated SBT metadata. Validate
+   inputs before writing. Keep the supplied CML at the project root under its original name so
+   relative document links work. Derive any layout-specific build copy
+   from that single editable source.
+2. P97-02 — Import the selected documents independently of AI setup. Preserve
+   the project identity and input filenames. Keep the application plan separate
+   from the Toolchain delivery plan. Report conflicts without silently replacing
+   local edits. Never run generation cleanup against existing user sources.
+3. P97-03 — Install a versioned bundle only on `--ai`. Toolchain supplies
+   the bundle and Docker wrapper. Cozy expands `AGENTS.md`, `.agents/skills/`,
+   `.codex/agents/`, `.codex/rules/`, Textus `rules/RULE.md` and required
+   references and scripts into the project. Validate the selected bundle and
+   relative paths. Do not import credentials, personal settings or machine-local
+   links. Leave user homes untouched. Keep project trust under user control.
+4. P97-04 — Build a fresh project, run the standard admin without AI, and
+   qualify the optional bundle with the Toolchain consumer. Document the CLI,
+   output paths, versions and compatibility results. Deliver a pinned Cozy
+   artifact for the P1-03 build and P1-04 application workflow.
 
-## P97-04 — Verify against the existing CNCF consumer
+## Acceptance
 
-From the generated artifact, confirm one accepted command and a fresh Query for
-the same seeded order. Start at ¥2,900; change line 1 quantity from 2 to 3 and
-read ¥4,100; reject quantity 0 and confirm the read remains unchanged. Compare
-actual persistence, semantic View and typed Display, keeping browser/Flutter
-composition outside this producer phase. Record exact Cozy/CNCF revisions,
-selected toolchain and boundary evidence. If the candidate CNCF release fails
-after a valid generated contract is admitted, retain a minimal, owner-attributed
-reproduction and expected behavior. Prefer an existing CNCF phase or fix path;
-request a new CNCF phase only for a confirmed runtime capability gap not already
-covered. No CNCF phase is created by this plan.
+Use the same CML to compare plain, documents-only, AI-only and combined
+initialization. Plain and documents-only runs must work without the bundle.
+AI-enabled runs must diagnose an absent or incompatible bundle before leaving
+a partial installation. Keep application generation separate from building,
+starting services and submitting work to sm-workflow.

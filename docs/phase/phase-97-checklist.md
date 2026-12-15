@@ -1,27 +1,26 @@
-# Phase 97 Checklist — SalesOrder CQRS generation and CNCF handoff
+# Phase 97 Checklist — Textus component initialization
 
 status=planned
 execution_started=false
 
 Plan: [Phase 97](phase-97.md)
 
-## P97-01 — Baseline
+## P97-01 — Shared scaffold
 
-- [ ] Parse the sample, trace its owning root, ordered nested items, named command and separate Views through normalized CML, and compile the generated consumer Scala and CAR.
-- [ ] Round-trip two lines with exact order/line identity and quantities; verify no standalone line persistence or line CRUD is exposed.
+- [ ] Verify the legacy sample, config precedence, required destination, both layouts and existing `car-sbt-project` calls.
+- [ ] Build from supplied CML. Change one label and rebuild from the same source. Reject missing or invalid explicit input without substituting the sample.
 
-## P97-02 — Named Command
+## P97-02 — Development documents
 
-- [ ] Generate or bind the exact typed named operation to the declared Aggregate command; verify order ID, line number, quantity and access metadata, preserving the conventional update route.
-- [ ] Verify missing, ambiguous or unsupported bindings fail with attributable diagnostics and no Entity CRUD fallback. Explicitly account for the supplied domain implementation and server-side validation.
+- [ ] Test neither document, each alone and both together. Verify names, contents, relative links and root selection by the consumer.
+- [ ] Verify that documents alone install no AI assets and start no workflow. Check repeated initialization, conflicts and preservation of user sources.
 
-## P97-03 — View and Display
+## P97-03 — Optional AI bundle
 
-- [ ] Generate or supply an explicit typed mapping for distinct summary/detail outputs from the same committed root. Detail preserves line order; total is server-owned and not entered in the GUI.
-- [ ] Compile and admit the exact producer artifact through the selected Display ABI. Verify Display consumes the typed View and only formats the quantity/amounts, without changing source state.
+- [ ] With and without documents, verify `--ai` installs the matching instructions, Skills, Agents, Rules and wrapper with working references and executable permissions.
+- [ ] Check missing or incompatible bundles, conflicting local assets and absence of credentials, host-specific links and writes to user homes. Without `--ai`, preserve an existing external setup.
 
-## P97-04 — CNCF handoff
+## P97-04 — Consumer qualification
 
-- [ ] From a clean fixture, commit quantity 2 → 3 for line 1 on the same order. Re-query independently; prove persisted root/items, View and Display agree (¥2,900 → ¥4,100), with line 2 unchanged.
-- [ ] Reject quantity 0 and prove the next Query still shows quantity 3 and ¥4,100. Do not count metadata, a simulated screen, a command payload, or an optimistic client update as proof.
-- [ ] Record the exact released pair and validated routes. If any valid generated handoff fails, record the first failing boundary and assign the missing behavior to Cozy, CNCF or the demo client before proposing further phase work.
+- [ ] Verify all four combinations of documents and AI setup using one model. Build and start the generated component without a Codex login.
+- [ ] Record the Cozy artifact and bundle versions, invocation and output inventory. With Toolchain, confirm the generated app documents and project-local AI assets can drive an issued task and accepted return. Keep host and container evidence separate.

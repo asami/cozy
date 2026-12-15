@@ -3,8 +3,13 @@ package cozy.modeler
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.nio.charset.StandardCharsets
-import java.nio.file.Files
-import java.nio.file.Paths
+import java.nio.file.{Files, Path, Paths}
+import java.nio.file.attribute.PosixFilePermissions
+import java.security.MessageDigest
+import java.util.HexFormat
+import java.util.zip.{ZipEntry, ZipOutputStream}
+import io.circe.Json
+import org.scalacheck.{Gen, Prop, Test}
 import scala.collection.JavaConverters._
 import org.scalatest.GivenWhenThen
 import org.scalatest.matchers.should.Matchers
@@ -20,6 +25,29 @@ import org.scalatest.wordspec.AnyWordSpec
  * @author  ASAMI, Tomoharu
  */
 class ModelerScaffoldSpec extends AnyWordSpec with Matchers with GivenWhenThen with ModelerSpecSupport {
+  private val _authored_cml =
+    """# COMPONENT
+      |
+      |## Inventory
+      |
+      |### PACKAGE
+      |
+      |com.example.inventory
+      |
+      |# WEB
+      |
+      |expose:
+      |  inventory.stock.read: public
+      |""".stripMargin
+
+  private def _with_model_work(body: Path => Unit): Unit = {
+    val parent = Paths.get("target/test-generated").toAbsolutePath.normalize()
+    Files.createDirectories(parent)
+    val work = Files.createTempDirectory(parent, "scaffold-model-")
+    try body(work)
+    finally delete_recursively(work)
+  }
+
   private def _check_test_dependencies(projectyaml: java.nio.file.Path): Unit = {
     val metadata = cozy.config.CozyProjectYamlConfig.load(projectyaml)
     metadata.list("build.dependencies.test") shouldBe Vector(
@@ -31,7 +59,834 @@ class ModelerScaffoldSpec extends AnyWordSpec with Matchers with GivenWhenThen w
     )
   }
 
+  private val _ai_wrapper = "scripts/takumi/run-workflow.sh"
+  private val _ai_skills = Vector("sm-delegate-task", "sm-goal-phase", "sm-goal-task",
+    "sm-repository-sync", "sm-review-fix", "sm-split-phase", "sm-test-fix")
+  private val _ai_assets = Vector(
+    ("AGENTS.md", "project-instructions", "0644", "[rules](rules/RULE.md)\n[skill](.agents/skills/sm-goal-phase/SKILL.md)\n"),
+    (".codex/config.toml", "codex-config", "0644", "# Local fixture\n"),
+    (".codex/rules/takumi.rules", "codex-rule", "0644", "# Rule fixture\n"),
+    ("rules/AGENT.md", "textus-rule", "0644", "# Guidance\n"),
+    ("rules/RULE.md", "textus-rule", "0644", "# Rules\r\n"),
+    (_ai_wrapper, "workflow-wrapper", "0755", "#!/bin/sh\ntouch wrapper-invoked\n")
+  ) ++ _ai_skills.map { skill =>
+    (s".agents/skills/$skill/SKILL.md", "skill", "0644", "[support](../../docs/spec/label-driven-test-selection.md)\n")
+  } ++ Vector("cost-role-mapping", "dispatch-mappings").map { name =>
+    (s".agents/skills/sm-goal-phase/$name.json", "skill", "0644", "{}\n")
+  } ++ Vector(".agents", ".codex").flatMap { base =>
+    Vector("analysis", "chat_waiter", "design", "implementation", "repair", "review").map { name =>
+      (s"$base/agents/sm_workflow_$name.toml", "agent", "0644", "# Agent fixture\n")
+    }
+  } ++ Vector(".agents/RULE.md", ".agents/install-sm-workflow.py", ".agents/sm-workflow-metals-bridge.py",
+    ".agents/scripts/goal-phase-dispatch.py", ".agents/scripts/migrate-runtime-caller-format.py",
+    ".agents/scripts/native-goal-authority.py", ".agents/scripts/native-goal-command.py",
+    ".agents/docs/spec/label-driven-test-selection.md", ".agents/docs/spec/normal-typed-sbt-validation.md",
+    ".agents/docs/spec/development-mode-validation.md").map(path => (path, "supporting-file", "0644", "fixture\n"))
+
+  private def _ai_archive(
+    path: Path,
+    assets: Vector[(String, String, String, String)] = _ai_assets,
+    version: String = "0.1.0-dev.1",
+    schema: String = "takumi.project-ai-bundle.v1",
+    extras: Vector[(String, String)] = Vector.empty
+  ): String = {
+    val zero = "0" * 64
+    val wrapper = assets.find(_._1 == _ai_wrapper).fold(zero)(entry => _ai_digest(entry._4.getBytes(StandardCharsets.UTF_8)))
+    val sorted = assets.sortBy(_._1)
+    val files = sorted.map { case (name, role, mode, content) =>
+      Json.obj("path" -> Json.fromString(name), "role" -> Json.fromString(role),
+        "mode" -> Json.fromString(mode), "sha256" -> Json.fromString(_ai_digest(content.getBytes(StandardCharsets.UTF_8))))
+    }
+    val manifest = Json.obj(
+      "schemaVersion" -> Json.fromString(schema), "bundleId" -> Json.fromString("takumi-project-ai"),
+      "bundleVersion" -> Json.fromString(version), "producer" -> Json.fromString("textus-toolchain-runner"),
+      "compatibility" -> Json.obj("cozyConsumerContract" -> Json.fromString("p97-03-v1"),
+        "smWorkflowVersion" -> Json.fromString("0.1.1-SNAPSHOT")),
+      "sources" -> Json.obj("smWorkflowSkillsSha256" -> Json.fromString(zero),
+        "smWorkflowCarSha256" -> Json.fromString(zero), "textusRulesSha256" -> Json.fromString(zero),
+        "textusRulesRevision" -> Json.fromString("0" * 40), "hostWrapperSha256" -> Json.fromString(wrapper)),
+      "files" -> Json.arr(files: _*)
+    )
+    val overrides = extras.toMap
+    val payload =
+      sorted.map { case (name, _, _, content) =>
+        val entry = "project/" + name
+        entry -> overrides.getOrElse(entry, content)
+      }.foldLeft(Vector.empty[(String, String)]) { (entries, entry) =>
+        if (entries.exists(_._1 == entry._1)) entries else entries :+ entry
+      }
+    val entries = Vector("manifest.json" -> manifest.noSpaces) ++ payload ++
+      extras.filterNot { case (name, _) => payload.exists(_._1 == name) }
+    val stream = new ZipOutputStream(Files.newOutputStream(path))
+    try entries.foreach { case (name, content) =>
+      stream.putNextEntry(new ZipEntry(name))
+      stream.write(content.getBytes(StandardCharsets.UTF_8))
+      stream.closeEntry()
+    } finally stream.close()
+    _ai_digest(Files.readAllBytes(path))
+  }
+
+  private def _ai_digest(bytes: Array[Byte]): String =
+    HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
+
+  private def _ai_options(archive: Path, digest: String): Vector[String] =
+    Vector("--ai", s"--ai-bundle=$archive", "--ai-bundle-sha256", digest)
+
+  private def _initialize_ai(root: Path, options: Seq[String]): Unit =
+    cozy.Cozy.main((Vector("init", "component", "--save", root.toString) ++ options).toArray)
+
   "CML modeler scaffold generation" should {
+    "initialize an application from an authored CML" which {
+      "preserves its basename and uses the same build input contract across commands and layouts" in {
+        Given("a component model with package and WEB declarations, and portable CML filenames")
+        val filenames = Gen.choose(1, 10000).map(value => s"inventory model-$value.cml")
+
+        When("both commands scaffold each layout with those filenames")
+        val property = Prop.forAll(filenames) { filename =>
+          _with_model_work { work =>
+            val input = Files.writeString(work.resolve(filename), _authored_cml)
+            Vector("car", "car-sar").foreach { layout =>
+              val init = work.resolve(s"init-$layout")
+              val legacy = work.resolve(s"legacy-$layout")
+              val relative = if (layout == "car-sar") Paths.get("component") else Paths.get("")
+              Vector(init, legacy).foreach { root =>
+                write_file(root.resolve(relative).resolve("src/main/scala/Kept.scala"), "object Kept")
+                write_file(root.resolve(relative).resolve("target/kept.txt"), "existing target")
+              }
+              cozy.Cozy.main(Array("init", "component", "--save", init.toString, "--kind", layout, s"--model=$input"))
+              cozy.Cozy.main(Array("car-sbt-project", "--save", legacy.toString, "--style", layout, input.toString))
+
+              val build = Files.readString(init.resolve("build.sbt"))
+              Files.readString(legacy.resolve("build.sbt")) shouldBe build
+              build should include ("\"" + filename + "\"")
+              build should include ("cozyGenerate := (cozyGenerate dependsOn cozyPrepareAuthoredModel).value")
+              build should include ("cozyCncfRuntimeDescriptorSelection := (cozyCncfRuntimeDescriptorSelection dependsOn cozyPrepareAuthoredModel).value")
+              build should include ("scaffold-model-input")
+              if (layout == "car-sar")
+                build should include ("baseDirectory.value.getParentFile")
+              Vector(init, legacy).foreach { root =>
+                val component = root.resolve(relative)
+                Files.readString(root.resolve(filename)) shouldBe _authored_cml
+                Files.exists(component.resolve("src/main/cozy")) shouldBe false
+                Files.readString(component.resolve("src/main/scala/Kept.scala")) shouldBe "object Kept"
+                Files.readString(component.resolve("target/kept.txt")) shouldBe "existing target"
+                Files.exists(component.resolve("src/main/scala/com/example/inventory/impl/ComponentFactory.scala")) shouldBe false
+                Files.readString(component.resolve("src/main/web-inf/form.yaml")) should include ("inventory.stock.read: public")
+                val metadata = cozy.config.CozyProjectYamlConfig.load(component.resolve("project.yaml"))
+                metadata.value("project.namespace") shouldBe Some("com.example")
+                metadata.value("project.id") shouldBe Some("Inventory")
+                if (layout == "car-sar") Files.exists(root.resolve("project.yaml")) shouldBe false
+              }
+            }
+            Files.readString(input) shouldBe _authored_cml
+          }
+          true
+        }
+
+        Then("the two commands preserve the authoring and build contract for each generated filename")
+        val result = Test.check(Test.Parameters.default.withMinSuccessfulTests(8).withWorkers(1), property)
+        withClue(result.toString) { result.passed shouldBe true }
+      }
+
+      "uses the canonical project configuration when it differs from the CML identity" in {
+        Given("a canonical configuration and a CML declaring a different component")
+        _with_model_work { work =>
+          val input = Files.writeString(work.resolve("inventory.cml"), _authored_cml)
+          val config = Files.writeString(work.resolve("configuration.yaml"),
+            "project:\n  namespace: org.example\n  id: Configured\n  component:\n    version: 0.8.0-SNAPSHOT\n")
+          val root = work.resolve("application")
+
+          When("the configured component is initialized with the supplied CML and legacy identity options")
+          cozy.Cozy.main(Array("init", "component", "--model", input.toString, "--config", config.toString,
+            "--save", root.toString, "--kind", "car-sar", "--name", "legacy-ignored", "--component", "Ignored"))
+
+          Then("component project metadata retains the configuration and the root model retains its bytes")
+          val metadata = cozy.config.CozyProjectYamlConfig.load(root.resolve("component/project.yaml"))
+          metadata.value("project.namespace") shouldBe Some("org.example")
+          metadata.value("project.id") shouldBe Some("Configured")
+          metadata.value("project.component.version") shouldBe Some("0.8.0-SNAPSHOT")
+          Files.readString(root.resolve("inventory.cml")) shouldBe _authored_cml
+          Files.exists(root.resolve("project.yaml")) shouldBe false
+        }
+      }
+
+      "rejects an inadmissible model before changing any project files" in {
+        Given("a missing CML, a directory named like one, and an existing application with custom content")
+        _with_model_work { work =>
+          val missing = work.resolve("missing.cml")
+          val directory = Files.createDirectory(work.resolve("directory.cml"))
+          val absent = work.resolve("absent")
+          val existing = Files.createDirectory(work.resolve("existing"))
+          val marker = Files.writeString(existing.resolve("build.sbt"), "custom build")
+
+          When("the commands receive the bad model paths or are missing an explicit option value")
+          val commands = Vector(
+            Array("init", "component", "--model", "--save", absent.toString),
+            Array("init", "component", "--save", absent.toString, s"--model=$missing"),
+            Array("init", "component", "--save", existing.toString, s"--model=$directory", "--overwrite-project-files"),
+            Array("car-sbt-project", "--save", absent.toString, directory.toString),
+            Array("car-sbt-project", "--save", existing.toString, missing.toString, "--overwrite-project-files")
+          )
+          val failures = commands.map(args => intercept[Exception] { cozy.Cozy.main(args) })
+
+          Then("every diagnostic identifies model admission and the output inventory is unchanged")
+          failures.foreach(_.getMessage.toLowerCase(java.util.Locale.ROOT) should include ("model"))
+          Files.exists(absent) shouldBe false
+          Files.readString(marker) shouldBe "custom build"
+          val entries = Files.list(existing)
+          try entries.iterator.asScala.toVector shouldBe Vector(marker)
+          finally entries.close()
+        }
+      }
+
+      "preserves a root input selected through an alias and rejects differing CML even in overwrite mode" in {
+        Given("a real root model, an alias to it, and another CML with the same basename")
+        _with_model_work { work =>
+          val root = Files.createDirectory(work.resolve("application"))
+          val model = Files.writeString(root.resolve("inventory.cml"), _authored_cml)
+          val aliasdir = Files.createDirectory(work.resolve("alias"))
+          val alias = Files.createSymbolicLink(aliasdir.resolve("inventory.cml"), model)
+          val otherdir = Files.createDirectory(work.resolve("other"))
+          val other = Files.writeString(otherdir.resolve("inventory.cml"), "# Different model\n")
+
+          When("the initializer receives the alias and then a conflicting authored model")
+          cozy.Cozy.main(Array("init", "component", "--save", root.toString, "--model", alias.toString))
+          val build = Files.writeString(root.resolve("build.sbt"), "preserved build")
+          val failure = intercept[Exception] {
+            cozy.Cozy.main(Array("car-sbt-project", other.toString, "--save", root.toString, "--overwrite-project-files"))
+          }
+
+          Then("the selected file, its alias, and the project survive without an authored backup")
+          failure.getMessage should include ("Existing authored model")
+          Files.isSameFile(model, alias) shouldBe true
+          Files.readString(model) shouldBe _authored_cml
+          Files.readString(other) shouldBe "# Different model\n"
+          Files.readString(build) shouldBe "preserved build"
+          Files.exists(root.resolve("inventory.cml.bak")) shouldBe false
+        }
+      }
+
+      "protects a selected model when a generated project path is its alias" in {
+        Given("a project whose build.sbt is a symbolic link to the selected source")
+        _with_model_work { work =>
+          val input = Files.writeString(work.resolve("inventory.cml"), _authored_cml)
+          val root = Files.createDirectory(work.resolve("application"))
+          val alias = Files.createSymbolicLink(root.resolve("build.sbt"), input)
+
+          When("overwrite mode requests the supplied model and scaffold together")
+          val failure = intercept[Exception] {
+            cozy.Cozy.main(Array("init", "component", "--model", input.toString, "--save", root.toString, "--overwrite-project-files"))
+          }
+
+          Then("preflight preserves the selected model and creates no new files")
+          failure.getMessage should include ("Scaffold destination conflicts")
+          Files.isSameFile(input, alias) shouldBe true
+          Files.readString(input) shouldBe _authored_cml
+          val entries = Files.list(root)
+          try entries.iterator.asScala.toVector shouldBe Vector(alias)
+          finally entries.close()
+        }
+      }
+    }
+
+    "import authored development documents" which {
+      "ignores indented code examples when diagnosing references" in {
+        Given("an indented code example and a real missing link")
+        _with_model_work { work =>
+          val phase = Files.writeString(work.resolve("phase-code.md"),
+            "Example:\n\n    [example](ignored-indented.md)\n\n[real](missing-real.md)\n")
+          val root = work.resolve("code-project")
+          val errors = new ByteArrayOutputStream()
+          val stream = new PrintStream(errors)
+          When("the document is imported")
+          try Console.withErr(stream) {
+            cozy.Cozy.main(Array("init", "component", "--save", root.toString, "--phase", phase.toString))
+          } finally stream.close()
+          Then("only the real missing target is reported")
+          errors.toString("UTF-8") should include ("missing-real.md")
+          errors.toString("UTF-8") should not include ("ignored-indented.md")
+        }
+      }
+
+      "resolves percent-encoded relative destinations" in {
+        Given("existing files with spaces and plus signs and an encoded missing target")
+        _with_model_work { work =>
+          val outside = Files.writeString(work.resolve("outside.md"), "present")
+          val absolute = "%2F" + outside.toAbsolutePath.toString.stripPrefix("/")
+          val phase = Files.writeString(work.resolve("phase-encoded.md"),
+            "[space](existing%20file.md#part)\n[plus](a+b.md)\n[missing](missing%20file.md)\n" +
+              s"[absolute]($absolute)\n")
+          val root = Files.createDirectories(work.resolve("encoded-project"))
+          Files.writeString(root.resolve("existing file.md"), "present")
+          Files.writeString(root.resolve("a+b.md"), "present")
+          val errors = new ByteArrayOutputStream()
+          val stream = new PrintStream(errors)
+          When("the document is imported")
+          try Console.withErr(stream) {
+            cozy.Cozy.main(Array("init", "component", "--save", root.toString, "--phase", phase.toString))
+          } finally stream.close()
+          Then("existing destinations resolve and the missing target retains its spelling")
+          val output = errors.toString("UTF-8")
+          output should not include ("existing%20file.md")
+          output should not include ("a+b.md")
+          output should include ("missing%20file.md")
+          output should include (absolute)
+          Files.readAllBytes(root.resolve("phase-encoded.md")).toVector shouldBe Files.readAllBytes(phase).toVector
+        }
+      }
+
+      "diagnoses reference definitions and angle-bracket destinations" in {
+        Given("reference links and inline links to existing and missing paths with spaces")
+        _with_model_work { work =>
+          val phase = Files.writeString(work.resolve("references.md"),
+            "[guide][ref]\n[available][ok]\n\n[ref]: missing.md\n[ok]: <existing file.md#part>\n\n" +
+              "[inline](<existing file.md> \"title\")\n[missing](<missing file.md>)\n" +
+              "```\n[code]: ignored.md\n```\n")
+          val root = Files.createDirectories(work.resolve("reference-project"))
+          Files.writeString(root.resolve("existing file.md"), "present")
+          val errors = new ByteArrayOutputStream()
+          val stream = new PrintStream(errors)
+          When("the document is imported")
+          try Console.withErr(stream) {
+            cozy.Cozy.main(Array("init", "component", "--save", root.toString, "--phase", phase.toString))
+          } finally stream.close()
+          Then("missing targets are reported and existing targets and code are ignored")
+          val output = errors.toString("UTF-8")
+          output should include ("missing.md")
+          output should include ("missing file.md")
+          output should not include ("existing file.md")
+          output should not include ("ignored.md")
+          Files.readAllBytes(root.resolve("references.md")).toVector shouldBe Files.readAllBytes(phase).toVector
+        }
+      }
+
+      "preserves a readable document whose references cannot be decoded as UTF-8" in {
+        Given("a document containing invalid UTF-8 bytes")
+        _with_model_work { work =>
+          val bytes = Array[Byte](0x66, 0x80.toByte, 0x0a)
+          val phase = Files.write(work.resolve("binary-phase.md"), bytes)
+          val root = work.resolve("binary-project")
+          val errors = new ByteArrayOutputStream()
+          val stream = new PrintStream(errors)
+          When("the document is imported")
+          try Console.withErr(stream) {
+            cozy.Cozy.main(Array("init", "component", "--save", root.toString, "--phase", phase.toString))
+          } finally stream.close()
+          Then("the original bytes are retained and the skipped analysis is reported")
+          Files.readAllBytes(root.resolve("binary-phase.md")).toVector shouldBe bytes.toVector
+          Files.readAllBytes(phase).toVector shouldBe bytes.toVector
+          errors.toString("UTF-8") should include ("Cannot analyze references")
+          errors.toString("UTF-8") should include ("binary-phase.md")
+        }
+      }
+
+      "preserves independent documents and diagnoses unresolved links in both layouts" in {
+        Given("two documents with CRLF bytes, sibling links, a missing link, and external AI settings")
+        _with_model_work { work =>
+          val phase = Files.writeString(work.resolve("phase.md"), "[Checklist](checklist.md#item)\r\n[Missing](missing.md)\r\n`[example](ignored.md)`\r\n")
+          val checklist = Files.writeString(work.resolve("checklist.md"), "# Item\r\n")
+          val model = Files.writeString(work.resolve("inventory.cml"), _authored_cml)
+          Vector("car", "car-sar").foreach { layout =>
+            Vector(0, 1, 2, 3).foreach { selection =>
+              val root = work.resolve(s"$layout-$selection")
+              write_file(root.resolve(".external-ai/settings"), "keep")
+              val opts = (if ((selection & 1) != 0) Vector("--phase", phase.toString) else Vector.empty) ++
+                (if ((selection & 2) != 0) Vector(s"--checklist=$checklist") else Vector.empty) ++
+                (if (selection % 2 == 0) Vector("--model", model.toString) else Vector.empty)
+              val errors = new ByteArrayOutputStream()
+              val stream = new PrintStream(errors)
+              When("initialization imports the selected inputs without AI")
+              try Console.withErr(stream) {
+                cozy.Cozy.main((Vector("init", "component", "--save", root.toString, "--kind", layout) ++ opts).toArray)
+              } finally stream.close()
+              Then("content and external settings remain unchanged and missing targets are reported")
+              Files.readString(root.resolve(".external-ai/settings")) shouldBe "keep"
+              Files.exists(root.resolve("phase.md")) shouldBe ((selection & 1) != 0)
+              Files.exists(root.resolve("checklist.md")) shouldBe ((selection & 2) != 0)
+              if ((selection & 1) != 0) {
+                Files.readAllBytes(root.resolve("phase.md")).toVector shouldBe Files.readAllBytes(phase).toVector
+                errors.toString("UTF-8") should include ("missing.md")
+                errors.toString("UTF-8") should not include ("ignored.md")
+                if ((selection & 2) != 0) errors.toString("UTF-8") should not include ("checklist.md#item")
+              }
+              if ((selection & 2) != 0)
+                Files.readAllBytes(root.resolve("checklist.md")).toVector shouldBe Files.readAllBytes(checklist).toVector
+            }
+          }
+        }
+      }
+
+      "diagnoses selected document links against the existing layout when project files are skipped" in {
+        Given("a phase linking to a selected checklist and two output layouts")
+        _with_model_work { work =>
+          val phase = Files.writeString(work.resolve("phase.md"), "[Checklist](checklist.md#item)\n")
+          val checklist = Files.writeString(work.resolve("checklist.md"), "# Item\n")
+          Vector(false, true).foreach { existing =>
+            val root = work.resolve(if (existing) "existing" else "absent")
+            if (existing) write_file(root.resolve("checklist.md"), "# Item\n")
+            val errors = new ByteArrayOutputStream()
+            val stream = new PrintStream(errors)
+            When("initialization skips project files")
+            try Console.withErr(stream) {
+              cozy.Cozy.main(Array("init", "component", "--save", root.toString, "--phase", phase.toString,
+                "--checklist", checklist.toString, "--no-project-files"))
+            } finally stream.close()
+            Then("only an absent checklist is reported and source files remain unchanged")
+            errors.toString("UTF-8").contains("checklist.md#item") shouldBe !existing
+            Files.exists(root.resolve("phase.md")) shouldBe false
+            Files.exists(root.resolve("checklist.md")) shouldBe existing
+            Files.readString(phase) shouldBe "[Checklist](checklist.md#item)\n"
+            Files.readString(checklist) shouldBe "# Item\n"
+          }
+        }
+      }
+
+      "rejects case variants of generated paths before creating either layout" in {
+        Given("authored documents whose names overlap generated files or directories by case")
+        _with_model_work { work =>
+          val build = Files.writeString(work.resolve("BUILD.SBT"), "authored build")
+          val directory = Files.writeString(work.resolve("PROJECT"), "authored directory")
+          Vector("car", "car-sar").foreach { layout =>
+            Vector(false, true).foreach { overwrite =>
+              Vector(build, directory).foreach { document =>
+                val root = work.resolve(s"generated-$layout-$overwrite-${document.getFileName}")
+                val policy = if (overwrite) Vector("--overwrite-project-files") else Vector.empty
+                When("initialization preflights a fresh destination")
+                val failure = intercept[Exception] {
+                  _initialize_ai(root, Vector("--kind", layout, "--phase", document.toString) ++ policy)
+                }
+                Then("the destination is absent and both source documents are unchanged")
+                failure.getMessage should include ("Authored destination conflicts with a scaffold path")
+                failure.getMessage should include (document.getFileName.toString)
+                Files.exists(root) shouldBe false
+                Files.readString(build) shouldBe "authored build"
+                Files.readString(directory) shouldBe "authored directory"
+              }
+            }
+          }
+        }
+      }
+
+      "rejects authored names differing only by case before creating either layout" in {
+        Given("two authored documents with case-variant basenames in separate directories")
+        _with_model_work { work =>
+          val first = Files.createDirectories(work.resolve("first"))
+          val second = Files.createDirectories(work.resolve("second"))
+          val phase = Files.writeString(first.resolve("Phase.md"), "phase content")
+          val checklist = Files.writeString(second.resolve("phase.md"), "checklist content")
+          Vector("car", "car-sar").foreach { layout =>
+            Vector(false, true).foreach { overwrite =>
+              val root = work.resolve(s"authored-$layout-$overwrite")
+              val policy = if (overwrite) Vector("--overwrite-project-files") else Vector.empty
+              When("initialization preflights both documents")
+              val failure = intercept[Exception] {
+                _initialize_ai(root, Vector("--kind", layout, "--phase", phase.toString,
+                  "--checklist", checklist.toString) ++ policy)
+              }
+              Then("the destination is absent and both inputs retain their content")
+              failure.getMessage should include ("Authored inputs have conflicting destination names")
+              Files.exists(root) shouldBe false
+              Files.readString(phase) shouldBe "phase content"
+              Files.readString(checklist) shouldBe "checklist content"
+            }
+          }
+        }
+      }
+
+      "rejects Unicode-equivalent authored and generated destinations before writes" in {
+        Given("authored names that fold to generated or other authored names")
+        _with_model_work { work =>
+          val first = Files.createDirectories(work.resolve("unicode-first"))
+          val second = Files.createDirectories(work.resolve("unicode-second"))
+          val build = Files.writeString(first.resolve("build.ſbt"), "authored build")
+          val pairs = Vector(("phase-Σ.md", "phase-ς.md"), ("phase-ß.md", "phase-SS.md"),
+            ("phase-é.md", "phase-e\u0301.md"))
+          val documents = pairs.map { case (left, right) =>
+            Files.writeString(first.resolve(left), "first document") ->
+              Files.writeString(second.resolve(right), "second document")
+          }
+          Vector("car", "car-sar").foreach { layout =>
+            Vector(false, true).foreach { overwrite =>
+              val policy = if (overwrite) Vector("--overwrite-project-files") else Vector.empty
+              val buildroot = work.resolve(s"unicode-build-$layout-$overwrite")
+              When("a generated path aliases an authored destination")
+              val buildfailure = intercept[Exception] {
+                _initialize_ai(buildroot, Vector("--kind", layout, "--phase", build.toString) ++ policy)
+              }
+              Then("the conflict is diagnosed before creating the project")
+              buildfailure.getMessage should include ("Authored destination conflicts with a scaffold path")
+              Files.exists(buildroot) shouldBe false
+              Files.readString(build) shouldBe "authored build"
+              documents.zipWithIndex.foreach { case ((phase, checklist), index) =>
+                val root = work.resolve(s"unicode-authored-$layout-$overwrite-$index")
+                val failure = intercept[Exception] {
+                  _initialize_ai(root, Vector("--kind", layout, "--phase", phase.toString,
+                    "--checklist", checklist.toString) ++ policy)
+                }
+                failure.getMessage should include ("Authored inputs have conflicting destination names")
+                Files.exists(root) shouldBe false
+                Files.readString(phase) shouldBe "first document"
+                Files.readString(checklist) shouldBe "second document"
+              }
+            }
+          }
+        }
+      }
+
+      "rejects collisions and invalid options before touching the destination" in {
+        Given("documents with colliding names and scaffold paths")
+        _with_model_work { work =>
+          val first = Files.createDirectories(work.resolve("one"))
+          val second = Files.createDirectories(work.resolve("two"))
+          val phase = Files.writeString(first.resolve("phase.md"), "phase")
+          val duplicate = Files.writeString(second.resolve("phase.md"), "other")
+          val build = Files.writeString(first.resolve("build.sbt"), "authored")
+          val directory = Files.writeString(first.resolve("project"), "authored")
+          val root = work.resolve("absent")
+          val commands = Vector(
+            Vector("--phase", phase.toString, "--checklist", duplicate.toString),
+            Vector("--phase", build.toString), Vector("--phase", directory.toString),
+            Vector("--phase"), Vector("--phase", phase.toString, "--phase", phase.toString),
+            Vector("--checklist", work.resolve("missing.md").toString)
+          )
+          When("each invalid selection is initialized in overwrite mode")
+          commands.foreach { options =>
+            intercept[Exception] {
+              cozy.Cozy.main((Vector("init", "component", "--save", root.toString, "--overwrite-project-files") ++ options).toArray)
+            }
+            Files.exists(root) shouldBe false
+          }
+          val cml = Files.writeString(first.resolve("same.cml"), _authored_cml)
+          val cmlcollision = Files.writeString(second.resolve("same.cml"), "document")
+          intercept[Exception] {
+            cozy.Cozy.main(Array("init", "component", "--save", root.toString, "--model", cml.toString, "--phase", cmlcollision.toString))
+          }
+          Files.exists(root) shouldBe false
+          val backroot = Files.createDirectory(work.resolve("backup"))
+          Files.writeString(backroot.resolve("build.sbt"), "custom")
+          val backupsource = Files.writeString(first.resolve("build.sbt.bak"), "authored")
+          intercept[Exception] {
+            cozy.Cozy.main(Array("init", "component", "--save", backroot.toString, "--phase", backupsource.toString))
+          }
+          Files.readString(backroot.resolve("build.sbt")) shouldBe "custom"
+          Files.exists(backroot.resolve("build.sbt.bak")) shouldBe false
+          val existing = Files.createDirectory(work.resolve("existing"))
+          val retained = Files.writeString(existing.resolve("phase.md"), "retained")
+          intercept[Exception] {
+            cozy.Cozy.main(Array("init", "component", "--save", existing.toString, "--phase", phase.toString, "--overwrite-project-files"))
+          }
+          Then("sources and existing authored files survive without backups")
+          Files.readString(retained) shouldBe "retained"
+          Files.readString(phase) shouldBe "phase"
+          Files.exists(existing.resolve("phase.md.bak")) shouldBe false
+          val entries = Files.list(existing)
+          try entries.iterator.asScala.toVector shouldBe Vector(retained) finally entries.close()
+        }
+      }
+    }
+
+    "install an explicitly selected Toolchain AI bundle" which {
+      "reject a Unicode-equivalent authored destination before installing the bundle" in {
+        Given("a pinned bundle and a document whose name aliases AGENTS.md")
+        _with_model_work { work =>
+          val archive = work.resolve("toolchain.zip")
+          val digest = _ai_archive(archive)
+          val phase = Files.writeString(work.resolve("AGENTſ.md"), "authored instructions")
+          Vector("car", "car-sar").foreach { layout =>
+            Vector(false, true).foreach { overwrite =>
+              val root = work.resolve(s"unicode-ai-$layout-$overwrite")
+              val policy = if (overwrite) Vector("--overwrite-project-files") else Vector.empty
+              When("the selected bundle and document are preflighted together")
+              val failure = intercept[Exception] {
+                _initialize_ai(root, Vector("--kind", layout, "--phase", phase.toString) ++
+                  _ai_options(archive, digest) ++ policy)
+              }
+              Then("the conflict is diagnosed without creating the project or changing inputs")
+              failure.getMessage should include ("Destination conflicts with a scaffold path or selected input")
+              Files.exists(root) shouldBe false
+              Files.readString(phase) shouldBe "authored instructions"
+              Files.exists(archive) shouldBe true
+            }
+          }
+        }
+      }
+
+      "keep build and metadata identical across independent document and AI selections" in {
+        Given("one authored model, two linked documents, and a pinned fixture bundle")
+        _with_model_work { work =>
+          val archive = work.resolve("toolchain.zip")
+          val digest = _ai_archive(archive)
+          val model = Files.writeString(work.resolve("inventory.cml"), _authored_cml)
+          val phase = Files.writeString(work.resolve("phase.md"), "[Checklist](checklist.md)\n")
+          val checklist = Files.writeString(work.resolve("checklist.md"), "[Phase](phase.md)\n")
+          val documents = Vector("phase.md", "checklist.md")
+          val assets = _ai_assets.map(_._1) :+ ".cozy/ai-bundle.json"
+
+          def _files_(root: Path): Map[String, Vector[Byte]] = {
+            val walk = Files.walk(root)
+            try walk.iterator.asScala.filter(path => Files.isRegularFile(path)).map { path =>
+              root.relativize(path).toString -> Files.readAllBytes(path).toVector
+            }.toMap finally walk.close()
+          }
+
+          Vector("car", "car-sar").foreach { layout =>
+            val routes = Vector((false, false), (true, false), (false, true), (true, true))
+            val roots = routes.map { case (docs, ai) =>
+              val root = work.resolve(s"comparison-$layout-$docs-$ai")
+              write_file(root.resolve(".external-ai/settings"), "keep")
+              val imports = if (docs) Vector("--phase", phase.toString, "--checklist", checklist.toString) else Vector.empty
+              val bundle = if (ai) _ai_options(archive, digest) else Vector.empty
+              (root, imports ++ bundle)
+            }
+
+            When("each route initializes the same supplied model")
+            roots.foreach { case (root, options) =>
+              _initialize_ai(root, Vector("--kind", layout, "--model", model.toString) ++ options)
+            }
+
+            Then("only requested authored documents and admitted bundle files differ")
+            val baseline = _files_(roots.head._1)
+            routes.zip(roots).foreach { case ((docs, ai), (root, _)) =>
+              val actual = _files_(root)
+              val additions = (if (docs) documents else Vector.empty) ++ (if (ai) assets else Vector.empty)
+              actual.keySet shouldBe (baseline.keySet ++ additions)
+              baseline.foreach { case (name, bytes) => actual(name) shouldBe bytes }
+              if (docs) {
+                actual("phase.md") shouldBe Files.readAllBytes(phase).toVector
+                actual("checklist.md") shouldBe Files.readAllBytes(checklist).toVector
+              }
+              if (ai) _ai_assets.foreach { case (name, _, _, content) =>
+                actual(name) shouldBe content.getBytes(StandardCharsets.UTF_8).toVector
+              }
+              if (ai) actual(".cozy/ai-bundle.json") shouldBe _files_(roots(2)._1)(".cozy/ai-bundle.json")
+              Files.readString(root.resolve(".external-ai/settings")) shouldBe "keep"
+              Files.readString(root.resolve("inventory.cml")) shouldBe _authored_cml
+            }
+          }
+          Files.readString(model) shouldBe _authored_cml
+        }
+      }
+
+      "uses one pinned archive with the supplied model and independent documents in either layout" in {
+        Given("a pinned bundle, an authored CML, and documents linking to the installed instructions")
+        _with_model_work { work =>
+          val archive = work.resolve("toolchain.zip")
+          val digest = _ai_archive(archive)
+          val model = Files.writeString(work.resolve("inventory.cml"), _authored_cml)
+          val phase = Files.writeString(work.resolve("phase.md"), "[Instructions](AGENTS.md)\n")
+          val checklist = Files.writeString(work.resolve("checklist.md"), "[Phase](phase.md)\n")
+          Vector("car", "car-sar").foreach { layout =>
+            Vector(false, true).foreach { documents =>
+              val root = work.resolve(s"$layout-$documents")
+              write_file(root.resolve(".external-ai/settings"), "keep")
+              val imports = if (documents) Vector("--phase", phase.toString, "--checklist", checklist.toString) else Vector.empty
+              val options = Vector("--kind", layout, "--model", model.toString) ++ _ai_options(archive, digest) ++ imports
+              val errors = new ByteArrayOutputStream()
+              val stream = new PrintStream(errors)
+
+              When("initialization installs the pinned bundle and is repeated with overwrite enabled")
+              try Console.withErr(stream) { _initialize_ai(root, options) }
+              finally stream.close()
+              val wrapper = root.resolve(_ai_wrapper)
+              val modified = Files.getLastModifiedTime(wrapper)
+              _initialize_ai(root, options :+ "--overwrite-project-files")
+
+              Then("the declared bytes and modes are retained, and the wrapper has never run")
+              _ai_assets.foreach { case (name, _, mode, content) =>
+                val path = root.resolve(name)
+                Files.readAllBytes(path).toVector shouldBe content.getBytes(StandardCharsets.UTF_8).toVector
+                PosixFilePermissions.toString(Files.getPosixFilePermissions(path)) shouldBe
+                  (if (mode == "0755") "rwxr-xr-x" else "rw-r--r--")
+              }
+              Files.isExecutable(wrapper) shouldBe true
+              Files.getLastModifiedTime(wrapper) shouldBe modified
+              Files.exists(root.resolve("wrapper-invoked")) shouldBe false
+              Files.readString(root.resolve(".cozy/ai-bundle.json")) should include (digest)
+              Files.readString(root.resolve(".cozy/ai-bundle.json")) should not include (archive.toString)
+              Files.readString(root.resolve(".external-ai/settings")) shouldBe "keep"
+              Files.readString(root.resolve("inventory.cml")) shouldBe _authored_cml
+              Files.exists(root.resolve("phase.md")) shouldBe documents
+              Files.exists(root.resolve("checklist.md")) shouldBe documents
+              val metadata = if (layout == "car") "project.yaml" else "component/project.yaml"
+              Files.readString(root.resolve(metadata)) should not include ("aiBundle")
+              Files.readString(root.resolve("build.sbt")) should not include (_ai_wrapper)
+              errors.toString("UTF-8") should not include ("Unresolved reference")
+            }
+          }
+          _ai_digest(Files.readAllBytes(archive)) shouldBe digest
+          Files.readString(model) shouldBe _authored_cml
+        }
+      }
+
+      "reads an explicit config selector only when requested and lets a complete CLI pair take precedence" in {
+        Given("a valid config-relative archive, invalid selectors, and an application using external AI settings")
+        _with_model_work { work =>
+          val configdir = Files.createDirectory(work.resolve("config"))
+          val archive = configdir.resolve("toolchain.zip")
+          val digest = _ai_archive(archive)
+          val config = Files.writeString(configdir.resolve("init.yaml"),
+            s"project:\n  aiBundle:\n    path: toolchain.zip\n    sha256: $digest\n")
+          val invalid = Files.writeString(configdir.resolve("invalid.yaml"),
+            "project:\n  aiBundle:\n    path: missing.zip\n    sha256: bad\n")
+          val ordinary = work.resolve("ordinary")
+          write_file(ordinary.resolve(".codex/config.toml"), "external configuration")
+
+          When("initialization uses the config, a paired CLI override, no AI, and skip mode")
+          val configured = work.resolve("configured")
+          val overridden = work.resolve("override")
+          _initialize_ai(configured, Vector("--config", config.toString, "--ai"))
+          _initialize_ai(overridden, Vector("--config", invalid.toString) ++ _ai_options(archive, digest))
+          _initialize_ai(ordinary, Vector("--config", invalid.toString, "--ai-bundle", "missing.zip"))
+          val skipped = work.resolve("skipped")
+          _initialize_ai(skipped, Vector("--config", invalid.toString, "--ai", "--no-project-files"))
+
+          Then("bundle availability matters only for requested installation")
+          Files.isExecutable(configured.resolve(_ai_wrapper)) shouldBe true
+          Files.isExecutable(overridden.resolve(_ai_wrapper)) shouldBe true
+          Files.exists(ordinary.resolve("build.sbt")) shouldBe true
+          Files.readString(ordinary.resolve(".codex/config.toml")) shouldBe "external configuration"
+          Files.exists(ordinary.resolve("AGENTS.md")) shouldBe false
+          Files.exists(skipped) shouldBe false
+
+          Vector(Vector("--ai"), Vector("--ai=true"), Vector("--ai", "true"), Vector("--ai", "--ai"),
+            Vector("--ai", "--config", config.toString, "--ai-bundle", archive.toString),
+            _ai_options(work.resolve("missing.zip"), digest), _ai_options(archive, "z" * 64),
+            _ai_options(archive, "0" * 64)).foreach { options =>
+            val absent = work.resolve("absent")
+            intercept[Exception] { _initialize_ai(absent, options) }.getMessage should include ("AI bundle")
+            Files.exists(absent) shouldBe false
+          }
+        }
+      }
+
+      "rejects incompatible manifests and unadmitted payloads before writing any scaffold files" in {
+        Given("archives with incompatible identity, incorrect integrity, unsafe references, or invalid inventory")
+        _with_model_work { work =>
+          val badmode = _ai_assets.map { case (name, role, mode, content) =>
+            (name, role, if (name == _ai_wrapper) "0644" else mode, content)
+          }
+          val badrefs = Vector("nonexistent.md", "%2e%2e/outside.md", "%2Foutside.md", "file:///outside.md")
+            .map { target =>
+              _ai_assets.map { case (name, role, mode, content) =>
+                (name, role, mode, if (name == "AGENTS.md") s"[link]($target)\n" else content)
+              }
+            }
+          val tampered = work.resolve("tampered.zip")
+          val tampereddigest = _ai_archive(tampered, extras = Vector("project/rules/RULE.md" -> "different bytes"))
+          val incompatible = work.resolve("incompatible.zip")
+          val incompatibledigest = _ai_archive(incompatible, version = "future-release")
+          val wrongschema = work.resolve("wrong-schema.zip")
+          val wrongschemadigest = _ai_archive(wrongschema, schema = "other-schema")
+          val extraneous = work.resolve("extraneous.zip")
+          val extraneousdigest = _ai_archive(extraneous, extras = Vector("project/unknown.txt" -> "extra"))
+          val variants = Vector(badmode, _ai_assets.filterNot(_._1 == _ai_wrapper),
+            _ai_assets :+ ((".codex/auth.json", "supporting-file", "0644", "credential fixture")),
+            _ai_assets :+ (("rules/RULE.md", "textus-rule", "0644", "# Duplicate"))) ++ badrefs
+          val archives = variants.zipWithIndex.map { case (assets, index) =>
+            val archive = work.resolve(s"invalid-$index.zip")
+            archive -> _ai_archive(archive, assets)
+          } ++ Vector(tampered -> tampereddigest, incompatible -> incompatibledigest,
+            wrongschema -> wrongschemadigest, extraneous -> extraneousdigest)
+
+          When("each bundle is selected with its actual archive digest")
+          val root = Files.createDirectory(work.resolve("project"))
+          val retained = Files.writeString(root.resolve("build.sbt"), "authored build")
+          archives.foreach { case (archive, digest) =>
+            intercept[Exception] { _initialize_ai(root, _ai_options(archive, digest)) }.getMessage should include ("AI bundle")
+
+            Then("the original build is untouched and neither a backup nor an AI file appears")
+            Files.readString(retained) shouldBe "authored build"
+            Files.exists(root.resolve("build.sbt.bak")) shouldBe false
+            Files.exists(root.resolve("AGENTS.md")) shouldBe false
+            _ai_digest(Files.readAllBytes(archive)) shouldBe digest
+          }
+        }
+      }
+
+      "rejects portable path escapes in pinned inventories" in {
+        Given("generated traversal paths, absolute paths, Windows drive names, and ambiguous separators")
+        val paths = Gen.choose(1, 1000).flatMap { number =>
+          Gen.oneOf(s"../outside-$number", s"/outside-$number", s"C:/outside-$number",
+            s"rules\\outside-$number.md", s"rules//outside-$number.md", s"rules/./outside-$number.md")
+        }
+        When("each path is placed in the manifest and ZIP")
+        val property = Prop.forAll(paths) { name =>
+          _with_model_work { work =>
+            val root = work.resolve("destination")
+            val archive = work.resolve("invalid.zip")
+            val digest = _ai_archive(archive, _ai_assets :+ ((name, "supporting-file", "0644", "unexpected")))
+            val failure = intercept[Exception] { _initialize_ai(root, _ai_options(archive, digest)) }
+            failure.getMessage should include ("Unsafe project-relative asset path")
+            Files.exists(root) shouldBe false
+          }
+          true
+        }
+        Then("every unsafe path is rejected before creating the project")
+        Test.check(Test.Parameters.default.withMinSuccessfulTests(12), property).passed shouldBe true
+      }
+
+      "rejects symbolic links, aliases, authored collisions and differing existing AI assets" in {
+        Given("an admitted bundle and independent destinations with protected files and links")
+        _with_model_work { work =>
+          val archive = work.resolve("toolchain.zip")
+          val digest = _ai_archive(archive)
+          val options = _ai_options(archive, digest)
+          val external = Files.createDirectory(work.resolve("external"))
+          val sentinel = Files.writeString(external.resolve("sentinel"), "keep")
+          val directorylink = Files.createSymbolicLink(work.resolve("external-link"), external)
+          val archivelink = Files.createSymbolicLink(work.resolve("archive-link.zip"), archive)
+          val bundlehome = Files.createDirectory(work.resolve("bundle-home"))
+          Files.copy(archive, bundlehome.resolve("toolchain.zip"))
+          val homelink = Files.createSymbolicLink(work.resolve("bundle-home-link"), bundlehome)
+          val root = work.resolve("absent")
+
+          When("bundle sources or project destination paths traverse directory or file symlinks")
+          Vector(_ai_options(archivelink, digest), _ai_options(homelink.resolve("toolchain.zip"), digest)).foreach { selector =>
+            intercept[Exception] { _initialize_ai(root, selector) }
+            Files.exists(root) shouldBe false
+          }
+          intercept[Exception] { _initialize_ai(directorylink.resolve("project"), options) }
+          Files.exists(external.resolve("project")) shouldBe false
+          val existing = Files.createDirectory(work.resolve("existing"))
+          val link = Files.createSymbolicLink(existing.resolve(".agents"), external)
+          intercept[Exception] { _initialize_ai(existing, options) }
+          Files.delete(link)
+          val dangling = Files.createSymbolicLink(existing.resolve("AGENTS.md"), external.resolve("missing"))
+          intercept[Exception] { _initialize_ai(existing, options) }
+          Files.delete(dangling)
+
+          When("a bundle destination aliases an input or would replace an authored or external file")
+          val authored = Files.writeString(work.resolve("AGENTS.md"), "authored instructions")
+          intercept[Exception] { _initialize_ai(existing, options ++ Vector("--phase", authored.toString)) }
+          val phase = Files.writeString(work.resolve("phase.md"), "shared")
+          val alias = Files.createLink(existing.resolve("AGENTS.md"), phase)
+          intercept[Exception] { _initialize_ai(existing, options ++ Vector("--phase", phase.toString)) }
+          Files.delete(alias)
+          val existingconfig = existing.resolve(".codex/config.toml")
+          write_file(existingconfig, "external setup")
+          Vector(Vector.empty[String], Vector("--overwrite-project-files")).foreach { policy =>
+            intercept[Exception] { _initialize_ai(existing, options ++ policy) }
+          }
+
+          Then("none of the rejected installations writes scaffold files or changes the inputs")
+          Files.readString(authored) shouldBe "authored instructions"
+          Files.readString(sentinel) shouldBe "keep"
+          Files.readString(phase) shouldBe "shared"
+          Files.readString(existingconfig) shouldBe "external setup"
+          Files.exists(existing.resolve("AGENTS.md")) shouldBe false
+          Files.exists(existing.resolve("build.sbt")) shouldBe false
+          Files.exists(existing.resolve("build.sbt.bak")) shouldBe false
+
+          val modes = work.resolve("modes")
+          _initialize_ai(modes, options)
+          val wrapper = modes.resolve(_ai_wrapper)
+          Files.setPosixFilePermissions(wrapper, PosixFilePermissions.fromString("rw-r--r--"))
+          intercept[Exception] { _initialize_ai(modes, options :+ "--overwrite-project-files") }
+          Files.isExecutable(wrapper) shouldBe false
+        }
+      }
+    }
+
     "generate CAR project scaffolds" which {
       "car-sbt-project generates sbt project scaffold" in {
         Given("a modeler scaffold source or requested project layout")

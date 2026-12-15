@@ -20,11 +20,12 @@ private[cozy] object CozyScaffoldComponentTemplates {
 
   private[cozy] def carBuildSbt(
     versions: CarDependencyVersions,
-    scaffold: CarScaffoldConfig
+    scaffold: CarScaffoldConfig,
+    modelFileName: Option[String] = None
   ): String =
     s"""import org.goldenport.cozy.CozyPlugin.autoImport._
       |import org.goldenport.cozy.CozyProjectIdentityEvidence
-      |import sbt.Keys.*
+      |import sbt.Keys.*${_model_build_key(modelFileName)}
       |
       |lazy val projectIdentityEvidence = settingKey[CozyProjectIdentityEvidence]("Admitted project.yaml component identity evidence")
       |
@@ -42,7 +43,7 @@ private[cozy] object CozyScaffoldComponentTemplates {
       |    resolvers += "SimpleModeling.org" at "https://www.simplemodeling.org/repository/maven",
       |    libraryDependencies ++= ProjectYamlBuild.dependencies(cozyProjectMetadata.value),
       |
-      |    cozyGeneratorBackend := "cozy",
+      |    cozyGeneratorBackend := "cozy",${_model_settings(modelFileName, "baseDirectory.value")}
       |    cozyCarName := ProjectYamlBuild.carBaseName(projectIdentityEvidence.value, moduleName.value, version.value),
       |    cozyManifestMetadata ++= ProjectYamlBuild.manifestMetadata(projectIdentityEvidence.value, cozyProjectMetadata.value)
       |  )
@@ -187,10 +188,14 @@ private[cozy] object CozyScaffoldComponentTemplates {
   private def _json_string(value: String): String =
     "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
-  private[cozy] def carSarBuildSbt(scaffold: CarScaffoldConfig, versions: CarDependencyVersions): String =
+  private[cozy] def carSarBuildSbt(
+    scaffold: CarScaffoldConfig,
+    versions: CarDependencyVersions,
+    modelFileName: Option[String] = None
+  ): String =
     s"""import org.goldenport.cozy.CozyPlugin.autoImport._
       |import org.goldenport.cozy.CozyProjectIdentityEvidence
-      |import sbt.Keys.*
+      |import sbt.Keys.*${_model_build_key(modelFileName)}
       |
       |lazy val componentMetadata = ProjectYamlBuild.load(file("component/project.yaml"))
       |lazy val componentIdentityEvidence = settingKey[CozyProjectIdentityEvidence]("Admitted component project.yaml identity evidence")
@@ -232,7 +237,7 @@ private[cozy] object CozyScaffoldComponentTemplates {
       |  .settings(
       |    moduleName := ProjectYamlBuild.moduleName(componentIdentityEvidence.value, componentMetadata),
       |    name := moduleName.value,
-      |    cozyGeneratorBackend := "cozy",
+      |    cozyGeneratorBackend := "cozy",${_model_settings(modelFileName, "baseDirectory.value.getParentFile")}
       |    libraryDependencies ++= ProjectYamlBuild.dependencies(componentMetadata),
       |    cozyCarName := ProjectYamlBuild.carBaseName(componentIdentityEvidence.value, moduleName.value, version.value),
       |    cozyManifestMetadata ++= ProjectYamlBuild.manifestMetadata(componentIdentityEvidence.value, componentMetadata),
@@ -256,6 +261,48 @@ private[cozy] object CozyScaffoldComponentTemplates {
       |addCommandAlias("cozyBuildAppCAR", "component/cozyBuildCAR")
       |addCommandAlias("cozyBuildAppSAR", "subsystem/cozyBuildSAR")
       |""".stripMargin
+
+  private def _model_settings(filename: Option[String], root: String): String =
+    filename.fold("") { name =>
+      val literal = "\"" + name.flatMap {
+        case '"' => "\\\""
+        case '\\' => "\\\\"
+        case '\b' => "\\b"
+        case '\t' => "\\t"
+        case '\n' => "\\n"
+        case '\f' => "\\f"
+        case '\r' => "\\r"
+        case character if Character.isISOControl(character) => f"\\u${character.toInt}%04x"
+        case character => character.toString
+      } + "\""
+      s"""
+         |    cozySourceDir := target.value / "cozy" / "scaffold-model-input",
+         |    cozyPrepareAuthoredModel := {
+         |      val source = $root / $literal
+         |      val input = cozySourceDir.value / source.getName
+         |      if (!source.isFile) sys.error(s"Missing authored CML: $$source")
+         |      import java.nio.file.{Files, StandardCopyOption}
+         |      import java.nio.file.attribute.FileTime
+         |      if (!input.isFile || Files.isSymbolicLink(input.toPath) || Files.mismatch(source.toPath, input.toPath) != -1L) {
+         |        IO.createDirectory(input.getParentFile)
+         |        val temporary = Files.createTempFile(input.getParentFile.toPath, "model-", ".tmp")
+         |        try {
+         |          Files.copy(source.toPath, temporary, StandardCopyOption.REPLACE_EXISTING)
+         |          val modified = math.max(System.currentTimeMillis(), input.lastModified() + 1L)
+         |          Files.setLastModifiedTime(temporary, FileTime.fromMillis(modified))
+         |          Files.move(temporary, input.toPath, StandardCopyOption.REPLACE_EXISTING)
+         |        } finally Files.deleteIfExists(temporary)
+         |      }
+         |    },
+         |    cozyCncfRuntimeDescriptorSelection := (cozyCncfRuntimeDescriptorSelection dependsOn cozyPrepareAuthoredModel).value,
+         |    cozyGenerate := (cozyGenerate dependsOn cozyPrepareAuthoredModel).value,""".stripMargin
+    }
+
+  private def _model_build_key(filename: Option[String]): String =
+    filename.fold("") { _ =>
+      "\nlazy val cozyPrepareAuthoredModel = taskKey[Unit](\"Prepare the generation input from the application root CML\")" +
+        "\nlazy val cozyCncfRuntimeDescriptorSelection = taskKey[Option[File]](\"Select the CNCF runtime descriptor\")"
+    }
 
   private[cozy] def carSarReadme(scaffold: CarScaffoldConfig): String =
     s"""# ${scaffold.artifactName}

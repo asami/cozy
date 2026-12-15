@@ -58,15 +58,15 @@ published dependency, no new exclusion, and the original
 `simplemodeler.version` > `SIMPLEMODELER_VERSION` > `1.1.26-SNAPSHOT`
 precedence. BuildInfo continues to record the owning backend version.
 
-Prepare Cozy's existing `cozyExportRuntimeClasspath` before its development
-CLI is launched. The runtime export carries the selected compiled backend;
-the actual loaded generator has one class resource and an owner beneath that
-source checkout's `target`. The launcher consumes the export without nested
-SBT or publication. This source directory selects build input only. Exact CNCF
-target and Cozy generator coordinates, provenance validation, and actual
-generated-source compilation/specifications still establish compatibility;
-source selection creates neither persistent compatibility evidence nor a new
-ABI. The executable boundary is
+Cozy runs the existing `cozyExportRuntimeClasspath` task after main compilation.
+The task remains available for an explicit refresh. The runtime export carries
+the selected compiled backend. The actual loaded generator has one class
+resource and an owner beneath that source checkout's `target`. The launcher
+consumes the export without nested SBT or publication. This source directory
+selects build input only. Exact CNCF target and Cozy generator coordinates,
+provenance validation, and actual generated-source compilation/specifications
+still establish compatibility; source selection creates neither persistent
+compatibility evidence nor a new ABI. The executable boundary is
 [`CozySimpleModelerDevelopmentBuildSpec`](../../src/test/scala/cozy/modeler/CozySimpleModelerDevelopmentBuildSpec.scala).
 
 For sbt-cozy runtime selection, the CNCF compile version is authoritative when

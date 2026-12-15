@@ -16,6 +16,103 @@ For a `car-sar` layout, the same metadata contract is generated at
 `component/project.yaml`, while `ProjectYamlBuild.scala` remains under the root
 SBT `project/` directory.
 
+## Supplied CML
+
+Use `cozy init component --model <file.cml>` or pass `<file.cml>` as the
+positional model to `cozy car-sbt-project`. Both layouts keep the supplied
+bytes and filename at the application root. The CAR+SAR component build reads
+that same root model. Generation refreshes a derived input under the component
+build's `target/` directory each time it checks for changes. A fresh build, a
+build after `clean`, and a build after a root model edit all use the current
+root file. The scaffold reads CML WEB metadata for the initial form descriptor.
+
+When no project identity is supplied, a single CML component whose declared
+package matches its canonical JVM package can seed `project.namespace` and
+`project.id`. These initial values are written to `project.yaml`. Authored
+canonical project configuration takes precedence, and explicitly supplied
+legacy identity inputs retain their existing behavior.
+
+An explicit model must be a readable regular file. A missing option value, an
+unreadable input, or a conflicting model at the destination fails before project
+files are written. Reusing the same model file or an identical existing root
+copy preserves it. The scaffold overwrite policy applies to generated project
+files, while the authored CML is protected in every policy. `--no-project-files`
+skips installing the model and scaffold. Existing Scala sources are preserved.
+
+Omitting the model creates the legacy sample under `src/main/cozy` in the
+component directory. `car-sbt-project` also retains its legacy non-CML source
+route, including Dox.
+
+## Authored Development Documents
+
+`cozy init component` accepts `--phase` and `--checklist` independently, in
+separate or equals form. Each selected readable regular file is copied unchanged
+to the application root under its original basename. These documents do not
+select AI installation or affect project identity. Existing identical files are
+reused; differing files, duplicate destinations and conflicts with scaffold
+paths fail before writes, including in overwrite mode. `--no-project-files`
+skips installation. Relative Markdown links are checked against the resulting
+project inventory and existing paths; unresolved targets are reported without
+rewriting content or importing additional files.
+
+Destination collision checks use Unicode canonical decomposition, followed by
+locale-independent lowercase and uppercase mapping and another decomposition,
+for names on every platform, including file and parent-directory overlaps.
+This conservative comparison protects authored
+inputs before any project files are made, including on filesystems that treat
+different Unicode spellings as the same name. Imported filenames and contents
+retain their original form.
+
+## Optional Toolchain AI Bundle
+
+Use `cozy init component --ai --ai-bundle <archive.zip> --ai-bundle-sha256 <sha256>`
+to install the Toolchain development bundle. Both selector options accept
+separate or equals form and must be supplied together. With `--ai` and an
+explicit `--config`, the selector can instead come from `project.aiBundle.path`
+and `project.aiBundle.sha256`. A relative archive path is interpreted from the
+config file's directory. The CLI pair takes precedence as a unit. Obtain the
+archive digest independently from the Toolchain handoff. `--ai` is a standalone
+switch. Ordinary initialization and builds have no bundle dependency.
+`--no-project-files` suppresses bundle selection and installation.
+
+Cozy accepts Toolchain's `takumi-project-ai` version `0.1.0-dev.1`, schema
+`takumi.project-ai-bundle.v1` and consumer contract `p97-03-v1`. The ZIP has a
+root `manifest.json` and the exact `project/<path>` entries it declares. Cozy
+checks the archive pin, producer, compatibility, permitted roles and paths,
+per-file digests and modes. It checks the direct Markdown references in the
+root instructions, project rules and skills against the installed inventory.
+The separate `cncf-delegate-task` maintenance skill and transitive historical
+references are outside that inventory.
+
+Both layouts install the declared assets under the application root, including
+`AGENTS.md`, project-local `.agents/` and `.codex/` files, Textus `rules/`, and
+`scripts/takumi/run-workflow.sh`. The wrapper uses mode `0755`, and the other
+files use `0644`. Cozy records the producer, version, contract and archive digest
+in `.cozy/ai-bundle.json`. Existing identical files with the declared modes can
+be reused. An incompatible bundle, unsafe path or conflict fails before any
+scaffold writes, including in overwrite mode. Initialization installs files
+only. Toolchain supplies the wrapper's runtime inputs separately, and host
+authentication and trust stay with the host.
+
+## Independent Initializer Selections
+
+For the same supplied model, document import and AI installation are independent
+selections in both layouts. Plain initialization adds neither; documents-only
+adds the selected root documents; AI-only adds the admitted bundle and its
+attribution; combined initialization adds both. The shared scaffold, build
+inputs and project identity remain the same. Existing external AI settings are
+preserved in each route. `ModelerScaffoldSpec` compares the resulting file
+inventories and contents with a self-contained bundle fixture.
+
+Initialization, model generation, component build and application startup are
+separate operations. Initialization does not invoke the wrapper, start a
+service, submit workflow work or require an AI login. A source specification
+for these selections does not establish that a particular delivered artifact
+builds or that its application starts. Consumer qualification identifies the
+executing artifact and dependencies and records build, regeneration and runtime
+results separately for each execution environment. Toolchain acceptance is a
+separate integration result.
+
 ## Metadata Contract
 
 The generated `project.yaml` must declare:

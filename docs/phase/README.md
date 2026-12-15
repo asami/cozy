@@ -2,11 +2,19 @@
 
 ## SalesOrder CQRS generation and CNCF handoff — planned — 2026-12-12
 
-[Phase 97](phase-97.md) / [checklist](phase-97-checklist.md): qualify one SalesOrder aggregate command, summary/detail Views and the typed Display handoff. The independent Item Catalog demo and existing priorities are unchanged. Execution has not started.
+[Phase 98](phase-98.md) / [checklist](phase-98-checklist.md): qualify one SalesOrder aggregate command, summary/detail Views and the typed Display handoff. The independent Item Catalog demo and existing priorities are unchanged. Execution has not started.
+
+## Textus component initialization — planned — 2026-12-14
+
+[Phase 97](phase-97.md) / [checklist](phase-97-checklist.md) extends `cozy init component` with CML and development document inputs. Only `--ai` installs project-local AI assets. Takumi consumes the generated project in Toolchain Runner Phase 1.
 
 ## CML generation for AI response contracts — planned — 2026-12-05
 
 [Phase 95](phase-95.md) / [checklist](phase-95-checklist.md) delivers the generator consumed by sm-workflow Phase 31 after the March 10 demo. Its execution slot is open.
+
+## Logic tree overview and node details — planned — 2026-11-25
+
+[Phase 96](phase-96.md) / [checklist](phase-96-checklist.md), DEV-044: ロジックツリーの初期画面で親子関係を木として示し、論点を選ぶと詳細カードを開く。実装は未着手。
 
 ## Shared bibliography and PDF references — planned — 2026-11-20
 

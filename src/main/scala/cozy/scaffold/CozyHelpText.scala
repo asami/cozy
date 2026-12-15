@@ -62,17 +62,23 @@ private[cozy] object CozyHelpText {
       |
       |  pdf <input> (use `cozy pdf --help` for PDF options and formats).
       |
-      |  init component --save <dir> [--config <file>] [--name <artifact>] [--component-name <name>|--component <name>] [--service-name <name>] [--entity <name>] [--command-operation <name>] [--query-operation <name>] [--display-name <title>] [--organization <organization>] [--package <package>] [--version <version>] [--kind car|car-sar] [--bounded-context <name>] [--domain <name>] [--gitignore] [--readme] [--tests] [--mcp-ready-service] [--no-project-files] [--overwrite-project-files]
+      |  init component --save <dir> [--model <file.cml>] [--phase <file>] [--checklist <file>] [--config <file>] [--ai [--ai-bundle <archive.zip> --ai-bundle-sha256 <sha256>]] [--name <artifact>] [--component-name <name>|--component <name>] [--service-name <name>] [--entity <name>] [--command-operation <name>] [--query-operation <name>] [--display-name <title>] [--organization <organization>] [--package <package>] [--version <version>] [--kind car|car-sar] [--bounded-context <name>] [--domain <name>] [--gitignore] [--readme] [--tests] [--mcp-ready-service] [--no-project-files] [--overwrite-project-files]
       |    canonical identity keys: project.namespace, project.id
       |    Canonical identity is authoritative when either canonical key is authored. Component, artifact, organization, package, class, and path are shared derived projections; corresponding legacy CLI/config identity inputs do not override them.
       |    --name, --component-name/--component, --organization, --package, and legacy project/cml identity fields are fallback inputs only when canonical identity is absent.
       |    config keys: project.namespace, project.id, project.name, project.organization, project.scalaPackage, project.component.*, project.component.config.*, project.scaffold.*, cml.package, cml.component.name, cml.service.name, cml.entity.name, cml.operation.command, cml.operation.query
       |      Initialize a component project scaffold.
+      |      Supplied CML keeps its filename at the application root and supplies the model for later builds.
+      |      --phase and --checklist independently import authored documents at the root; unresolved relative links are reported.
+      |      --ai installs a pinned Toolchain bundle. Supply the archive and SHA-256 together, or set project.aiBundle.path and project.aiBundle.sha256 in the explicit --config file.
+      |      --no-project-files skips AI bundle selection and installation.
+      |      Unreadable inputs or conflicting authored files fail before project files are written.
       |
       |  car-sbt-project [model-file] --save <dir> [--style car|car-sar] [--component <name>] [--service-name <name>] [--entity <name>] [--command-operation <name>] [--query-operation <name>] [--package <package>] [--name <artifact>] [--organization <organization>] [--version <version>] [--bounded-context <name>] [--domain <name>] [--gitignore] [--readme] [--tests] [--no-project-files] [--overwrite-project-files]
       |      Generate an sbt project scaffold. `car` creates a single CAR component project.
       |      `car-sar` creates an application root with `component/` and `subsystem/`.
       |      When model-file is omitted, create a scaffold sample model.
+      |      A positional .cml file follows the same root model contract as init component --model.
       |      By default, existing differing project files are written as .bak files.
       |
       |  lint build <project-root> [--format text|json] [--strict]
