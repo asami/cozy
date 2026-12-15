@@ -1,5 +1,9 @@
 # docs/phase
 
+## SalesOrder CQRS generation and CNCF handoff — planned — 2026-12-12
+
+[Phase 97](phase-97.md) / [checklist](phase-97-checklist.md): qualify one SalesOrder aggregate command, summary/detail Views and the typed Display handoff. The independent Item Catalog demo and existing priorities are unchanged. Execution has not started.
+
 ## CML generation for AI response contracts — planned — 2026-12-05
 
 [Phase 95](phase-95.md) / [checklist](phase-95-checklist.md) delivers the generator consumed by sm-workflow Phase 31 after the March 10 demo. Its execution slot is open.
