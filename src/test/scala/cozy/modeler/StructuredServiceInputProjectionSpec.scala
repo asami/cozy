@@ -290,6 +290,54 @@ final class StructuredServiceInputProjectionSpec
         healthcomponent should not include "org.goldenport.schema.XJson"
       }
 
+      "carry a legacy bare record QUERY Value with its optional field semantics" in {
+        Given("a QUERY Value with an optional bare Record field")
+        val source = _health_contract.replace("| message | string | 1 |", "| context | ReCoRd | ? |")
+
+        When("Cozy projects the operation")
+        val query = _operation(source, "health")
+        val input = query.parameters match {
+          case List(record, carrier @ MParameter(_, MParameter.MObjectParameterType(value: MValue), MOne, Nil)) =>
+            record shouldBe MParameter.record
+            List(record, carrier) shouldBe org.simplemodeling.SimpleModeler.generator.scala.ComponentPart.queryRecordParameters(value)
+            value
+          case other => fail(s"Record and selected schema carrier required, got $other")
+        }
+
+        Then("the record parameter retains the selected Value and QUERY kind")
+        query.descriptor shouldBe MOperation.Descriptor.query
+        input.attributes.map(_.name) shouldBe List("context")
+        input.attributes.map(_.attributeType) shouldBe List(MBuiltinStructuredDataType.SemiStructuredData)
+        input.attributes.map(_.multiplicity) shouldBe List(MZeroOne)
+      }
+
+      "generate the legacy record QUERY schema and action" in {
+        Given("a QUERY Value with an optional bare record field")
+        val source = _health_contract.replace("| message | string | 1 |", "| context | record | ? |")
+
+        When("the normal Modeler route generates Scala")
+        val component = _generate("legacy-record-query", source)
+
+        Then("the QUERY action keeps its whole Record and the request retains the legacy field schema")
+        _action_fields(component, "HealthQuery") shouldBe Vector("request" -> "Request", "record" -> "Record")
+        component should include("HealthQuery(request, record)")
+        val context = _request_field(component, "context")
+        context should include("datatype = org.goldenport.schema.DataType.Named(\"record\"),")
+        context should include("multiplicity = org.goldenport.schema.Multiplicity.ZeroOne)")
+      }
+
+      "leave JSON QUERY inputs on the existing opaque boundary" in {
+        Given("a QUERY Value with a JSON field")
+        val source = _health_contract.replace("| message | string | 1 |", "| payload | json | 1 |")
+
+        When("Cozy projects the operation")
+        val query = _operation(source, "health")
+
+        Then("the opaque Record parameter remains unchanged")
+        query.parameters shouldBe List(MParameter.record)
+        query.descriptor shouldBe MOperation.Descriptor.query
+      }
+
       "leave a named custom datatype under its existing Record-only input boundary" in {
         Given("a custom PayloadToken Value type used by an input field named payload")
         val source = _contract(Vector(("payload", "PayloadToken", "1"))) +

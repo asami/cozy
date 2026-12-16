@@ -81,6 +81,19 @@
         "version": "0.3.3"
       },
       "status": "proven"
+    },
+    {
+      "cncfTarget": {
+        "organization": "org.goldenport",
+        "artifact": "goldenport-cncf_3",
+        "version": "0.5.6"
+      },
+      "cozyGenerator": {
+        "organization": "org.simplemodeling",
+        "artifact": "cozy_2.12",
+        "version": "0.3.4"
+      },
+      "status": "proven"
     }
   ]
 }

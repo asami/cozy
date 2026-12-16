@@ -246,7 +246,9 @@ private[modeler] final class ModelServiceOperationProjector(
       )
       opdef.map(_.kind) match {
         case Some(OperationModel.OperationKind.Query) =>
-          _defined_query_service_operation(opname, desc, implementation, entity, access)
+          val query = _defined_query_service_operation(opname, desc, implementation, entity, access)
+          if (implementation.nonEmpty || p.parameters.nonEmpty) query
+          else _with_legacy_record_query_input(query, p, opdef)
         case _ =>
           val command = _defined_command_service_operation(opname, desc, implementation, entity, opdef.flatMap(_.execution), access)
           if (implementation.contains("entity-create") || p.parameters.nonEmpty)
@@ -256,19 +258,43 @@ private[modeler] final class ModelServiceOperationProjector(
       }
     }
 
-    private def _with_structured_command_input(
-      command: MOperation,
+    private def _selected_input_value(
       source: ServiceModel.ServiceClass.Operation,
       definition: Option[OperationModel.NormalizedOperationDefinition]
-    ): MOperation = {
-      val input = source.input.value.orElse {
+    ): Option[ValueClass] =
+      source.input.value.orElse {
         definition.flatMap { operation =>
           canonicalTypeBindings match {
             case Some(bindings) => bindings.values.get(operation.inputType)
             case None => value.get(operation.inputType)
           }
         }
-      }.map(typeProjector.projectValue)
+      }
+
+    private def _with_legacy_record_query_input(
+      query: MOperation,
+      source: ServiceModel.ServiceClass.Operation,
+      definition: Option[OperationModel.NormalizedOperationDefinition]
+    ): MOperation = {
+      val input = _selected_input_value(source, definition)
+      // Only the legacy bare record spelling selects this compatibility path.
+      input.filter(_.schemaClass.slots.exists {
+        case a: SchemaModel.Attribute => a.rawTypeName.exists(_.trim.equalsIgnoreCase("record"))
+        case _ => false
+      }).map(typeProjector.projectValue).map { projected =>
+        MOperation.Instance(
+          query.elementCore,
+          query.operationCore.copy(parameters = org.simplemodeling.SimpleModeler.generator.scala.ComponentPart.queryRecordParameters(projected))
+        )
+      }.getOrElse(query)
+    }
+
+    private def _with_structured_command_input(
+      command: MOperation,
+      source: ServiceModel.ServiceClass.Operation,
+      definition: Option[OperationModel.NormalizedOperationDefinition]
+    ): MOperation = {
+      val input = _selected_input_value(source, definition).map(typeProjector.projectValue)
       // Keep the actual Value schema as the one input; scalar metadata cannot
       // establish structured identity or the generated action's leaf fields.
       input.filter(_.attributes.exists(_.attributeType match {

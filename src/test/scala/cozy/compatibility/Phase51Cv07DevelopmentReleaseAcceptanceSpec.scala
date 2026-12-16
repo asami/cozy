@@ -267,6 +267,13 @@ final class Phase51Cv07DevelopmentReleaseAcceptanceSpec
             "0.3.3"
           ),
           GenerationPairStatus.Proven
+        ),
+        GenerationPairEvidence(
+          GenerationCompatibilityBoundary.createPair(
+            "0.5.6",
+            "0.3.4"
+          ),
+          GenerationPairStatus.Proven
         )
       )
       evidence.publishedDefault shouldBe Some(
