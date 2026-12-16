@@ -1,5 +1,9 @@
 # docs/phase
 
+## SalesOrder CQRS generation and CNCF handoff — planned — 2026-12-12
+
+[Phase 98](phase-98.md) / [checklist](phase-98-checklist.md): qualify one SalesOrder aggregate command, summary/detail Views and the typed Display handoff. The independent Item Catalog demo and existing priorities are unchanged. Execution has not started.
+
 ## Textus component initialization — planned — 2026-12-14
 
 [Phase 97](phase-97.md) / [checklist](phase-97-checklist.md) extends `cozy init component` with CML and development document inputs. Only `--ai` installs project-local AI assets. Takumi consumes the generated project in Toolchain Runner Phase 1.
