@@ -16,12 +16,13 @@ CLI source selects a pair. The packaged
 0.5.1/0.3.0 pair is `unproven`. Runtime minimum/maximum/excluded/tested values
 are separate CAR metadata and are not used to infer generation compatibility.
 
-Cozy `0.3.5` is paired with CNCF `0.5.7` for release generation. Qualifying
-this pair requires generation through the ordinary Cozy entry point with the
-CNCF `0.5.7` runtime descriptor and compilation of the generated Scala against
-the corresponding CNCF runtime. The packaged evidence also admits the prior
-Cozy `0.3.3` and `0.3.4` pairs with CNCF `0.5.6`. The published fallback for
-generation without an explicit source is CNCF `0.5.2` with Cozy `0.3.2.2`.
+Cozy `0.3.5` and `0.3.5.1` are each paired with CNCF `0.5.7` for release
+generation. Qualifying each pair requires generation through the ordinary
+Cozy entry point with the CNCF `0.5.7` runtime descriptor and compilation of
+the generated Scala against the corresponding CNCF runtime. The packaged
+evidence also admits the prior Cozy `0.3.3` and `0.3.4` pairs with CNCF `0.5.6`.
+The published fallback for generation without an explicit source is CNCF
+`0.5.2` with Cozy `0.3.2.2`.
 
 The production loader validates schema version, exact field sets, non-empty
 owner/location and coordinates, duplicate/conflicting pair records, and status

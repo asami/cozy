@@ -66,7 +66,7 @@ retain their original form.
 ## Optional Toolchain AI Bundle
 
 Use `cozy init component --ai --ai-bundle <archive.zip> --ai-bundle-sha256 <sha256>`
-to install the Toolchain development bundle. Both selector options accept
+to install the Toolchain AI bundle. Both selector options accept
 separate or equals form and must be supplied together. With `--ai` and an
 explicit `--config`, the selector can instead come from `project.aiBundle.path`
 and `project.aiBundle.sha256`. A relative archive path is interpreted from the
@@ -76,11 +76,13 @@ switch. Ordinary initialization and builds have no bundle dependency.
 `--no-project-files` suppresses bundle selection and installation.
 
 Cozy accepts Toolchain's `takumi-project-ai` version `0.1.0-dev.1`, schema
-`takumi.project-ai-bundle.v1` and consumer contract `p97-03-v1`. The ZIP has a
-root `manifest.json` and the exact `project/<path>` entries it declares. Cozy
-checks the archive pin, producer, compatibility, permitted roles and paths,
-per-file digests and modes. It checks the direct Markdown references in the
-root instructions, project rules and skills against the installed inventory.
+`takumi.project-ai-bundle.v1` and consumer contract `p97-03-v1`. Cozy `0.3.5.1`
+accepts exactly `0.1.1` and `0.1.1-SNAPSHOT` as the manifest's
+`compatibility.smWorkflowVersion`. The ZIP has a root `manifest.json` and the
+exact `project/<path>` entries it declares. Cozy checks the archive pin,
+producer, compatibility, permitted roles and paths, and per-file digests and
+modes. It checks the direct Markdown references in the root instructions,
+project rules and skills against the installed inventory.
 The separate `cncf-delegate-task` maintenance skill and transitive historical
 references are outside that inventory.
 

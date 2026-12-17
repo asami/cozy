@@ -83,7 +83,7 @@ private[cozy] object CozyScaffoldAiBundle {
   private val _bundle_version = "0.1.0-dev.1"
   private val _producer = "textus-toolchain-runner"
   private val _contract = "p97-03-v1"
-  private val _workflow_version = "0.1.1-SNAPSHOT"
+  private val _workflow_versions = Set("0.1.1", "0.1.1-SNAPSHOT")
   private val _wrapper = "scripts/takumi/run-workflow.sh"
   private val _receipt = ".cozy/ai-bundle.json"
   private val _skills = Vector("sm-delegate-task", "sm-goal-phase", "sm-goal-task",
@@ -256,7 +256,7 @@ private[cozy] object CozyScaffoldAiBundle {
     val compat = _object(manifest("compatibility").get, Set("cozyConsumerContract", "smWorkflowVersion"), "compatibility")
     if (_string(manifest, "schemaVersion") != _schema || _string(manifest, "bundleId") != _bundle_id ||
         _string(manifest, "bundleVersion") != _bundle_version || _string(manifest, "producer") != _producer ||
-        _string(compat, "cozyConsumerContract") != _contract || _string(compat, "smWorkflowVersion") != _workflow_version)
+        _string(compat, "cozyConsumerContract") != _contract || !_workflow_versions.contains(_string(compat, "smWorkflowVersion")))
       _invalid(s"Incompatible release. Expected ${_producer} ${_bundle_id} ${_bundle_version} with ${_schema} and ${_contract}")
     val sourcekeys = Set("smWorkflowSkillsSha256", "smWorkflowCarSha256", "textusRulesSha256", "hostWrapperSha256")
     val sources = _object(manifest("sources").get, sourcekeys + "textusRulesRevision", "sources")
