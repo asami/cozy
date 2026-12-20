@@ -44,7 +44,7 @@ organization := "org.simplemodeling"
 
 name := "cozy"
 
-version := "0.3.5"
+version := "0.3.6-SNAPSHOT"
 
 // Generated-project defaults. Keep every scaffolded version here so release
 // preparation has one authoritative inventory.
