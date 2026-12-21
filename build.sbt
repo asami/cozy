@@ -542,6 +542,76 @@ lazy val nestedValueCodecFixture = (project in file("src/test/fixtures/nested-va
 root / Test / testOnly := (root / Test / testOnly)
   .dependsOn(nestedValueCodecFixture / Test / test).evaluated
 
+// This consumer is intentionally separate from the Scala 2 producer. Its only
+// model input is the checked-in SalesOrder fixture, regenerated from scratch.
+lazy val salesOrderCqrsFixture = (project in file("src/test/fixtures/sales-order-cqrs"))
+  .enablePlugins(org.goldenport.cozy.CozyPlugin)
+  .settings(
+    name := "sales-order-cqrs-fixture",
+    version := "0.1.0-SNAPSHOT",
+    scalaVersion := scaffoldScalaVersion,
+    cozyManifestMetadata ++= org.goldenport.cozy.CozyProjectIdentityContract
+      .requireAdmitted(cozyProjectMetadata.value, scalaBinaryVersion.value).manifestMetadata,
+    publish / skip := true,
+    cozyWireStandardPublishTasks := false,
+    cozyDelegateProjectDir := Some((root / baseDirectory).value),
+    resolvers := (root / resolvers).value,
+    libraryDependencies ++= Seq(
+      "org.goldenport" %% "goldenport-cncf" % cncfVersion,
+      "io.circe" %% "circe-generic" % "0.14.3",
+      "io.circe" %% "circe-parser" % "0.14.3",
+      "org.scalatest" %% "scalatest" % "3.2.19" % Test
+    ),
+    Compile / sourceGenerators := Seq(Def.task {
+      val output = (Compile / sourceManaged).value / "sales-order-cqrs"
+      val input = baseDirectory.value / "sales-order.cml"
+      val metadata = target.value / "cozy"
+      val log = streams.value.log
+      IO.delete(output)
+      IO.delete(metadata)
+      IO.createDirectory(output)
+      (root / Compile / runner).value.run(
+        "cozy.Cozy", (root / Compile / fullClasspath).value.files,
+        Seq("modeler-scala", input.getAbsolutePath, "--save", output.getAbsolutePath), log
+      ).get
+      val sources = (output ** "*.scala").get
+      if (sources.isEmpty) sys.error("SalesOrder CML generation produced no Scala sources")
+      val linesources = sources.filter { source =>
+        val path = source.getAbsolutePath.replace('\\', '/')
+        path.contains("/salesorder/entity/") && path.endsWith("/SalesOrderItem.scala")
+      }
+      if (linesources.nonEmpty) sys.error(s"Owned lines unexpectedly generated entity sources: $linesources")
+      val generatedmetadata = output / "target" / "cozy"
+      if (!(generatedmetadata / "model-metadata.json").isFile)
+        sys.error("SalesOrder CML generation produced no model metadata")
+      IO.copyDirectory(generatedmetadata, metadata)
+      log.info(s"SalesOrder input: $input; Scala $scaffoldScalaVersion; CNCF $cncfVersion")
+      sources.sortBy(_.getAbsolutePath).foreach(source => log.info(s"SalesOrder generated source: $source"))
+      sources
+    }.taskValue),
+    // The plugin's default resource generator invokes cozyGenerate. Project the
+    // sidecar from our one generator instead of starting a second route.
+    Compile / resourceGenerators := Seq(Def.task {
+      val _ = (Compile / managedSources).value
+      val source = target.value / "cozy" / "statemachine-workflow-abi.json"
+      val destination = (Compile / resourceManaged).value / "META-INF" / "cozy" / source.getName
+      if (!source.isFile) sys.error("SalesOrder generation produced no runtime ABI sidecar")
+      IO.copyFile(source, destination)
+      Seq(destination)
+    }.taskValue),
+    Test / fork := true,
+    Test / javaOptions ++= {
+      val car = cozyBuildCar.value
+      val dependencies = (Compile / dependencyClasspath).value.files.filter(_.isFile)
+      streams.value.log.info(s"SalesOrder CAR: $car")
+      Seq(s"-Dsalesorder.fixture.car=${car.getAbsolutePath}",
+        s"-Dsalesorder.fixture.dependencies=${dependencies.map(_.getAbsolutePath).mkString(java.io.File.pathSeparator)}")
+    }
+  )
+
+root / Test / test := (root / Test / test)
+  .dependsOn(salesOrderCqrsFixture / Test / test).value
+
 Compile / scalafix / unmanagedSources := (Compile / unmanagedSources).value
 Compile / scalafix / managedSources := Nil
 addCommandAlias("fixCheck", "Compile / scalafix --check")

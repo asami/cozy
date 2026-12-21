@@ -69,6 +69,12 @@ final class SalesOrderCqrsNormalizationSpec extends AnyWordSpec with Matchers wi
         ("readSummary", "SalesOrderSummaryView", "SalesOrderSummary"),
         ("readDetail", "SalesOrderDetailView", "SalesOrderDetail")
       )
+      And("each read belongs to the View that declares the anticipated root event")
+      val eventpaths = root.sourceEvents.map(_.sectionPath)
+      root.reads.map(read => (read.name, read.viewName, eventpaths)) shouldBe Vector(
+        ("readSummary", "SalesOrderSummaryView", Vector(Vector("EVENT", "salesOrderLineQuantityChanged"))),
+        ("readDetail", "SalesOrderDetailView", Vector(Vector("EVENT", "salesOrderLineQuantityChanged")))
+      )
       root.reads.map(_.operation.output.fields.map(_.name)) shouldBe Vector(
         Vector("id", "orderNumber", "lineCount", "total"), Vector("id", "orderNumber", "total", "lines")
       )

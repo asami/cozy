@@ -32,4 +32,5 @@ private[modeler] trait ModelBuildContext {
   val operationRelationshipBindings: Map[String, Modeler.OperationRelationshipBinding]
   val serviceOperationLeafContracts: Map[String, Modeler.ServiceOperationLeafContract]
   val serviceOperationLeafContractsByService: Map[String, Map[String, Modeler.ServiceOperationLeafContract]]
+  private[modeler] val cqrsContracts: Vector[CqrsModelProjection.Root]
 }
