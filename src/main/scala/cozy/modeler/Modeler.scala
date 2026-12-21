@@ -822,7 +822,8 @@ object Modeler {
     relationships: Vector[MComponent.RelationshipDefinition] = Vector.empty,
     operationRelationshipBindings: Map[String, OperationRelationshipBinding] = Map.empty,
     serviceOperationLeafContracts: Map[String, ServiceOperationLeafContract] = Map.empty,
-    serviceOperationLeafContractsByService: Map[String, Map[String, ServiceOperationLeafContract]] = Map.empty
+    serviceOperationLeafContractsByService: Map[String, Map[String, ServiceOperationLeafContract]] = Map.empty,
+    private[modeler] val cqrsContracts: Vector[CqrsModelProjection.Root] = Vector.empty
   ) extends ModelBuildContext {
     private lazy val _type_projector = new ModelTypeProjector(this)
     private lazy val _state_machine_projector = new ModelStateMachineProjector(this)
@@ -897,7 +898,7 @@ object Modeler {
           p, svc.name, svc.operations.operations.keySet.toSet
         )
       }.toMap
-      apply(
+      val builder = apply(
         p.takeSchemaModel,
         p.takeEntityModel,
         p.takeDataTypeModel,
@@ -917,6 +918,7 @@ object Modeler {
         leafcontracts,
         leafcontractsbyservice
       )
+      builder.copy(cqrsContracts = CqrsModelProjection.contracts(p, builder, builder._service_operation_projector))
     }
 
 

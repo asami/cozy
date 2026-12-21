@@ -57,6 +57,15 @@ private[modeler] final class ModelServiceOperationProjector(
       serviceOperationDefinitions.map(_._2)
     def serviceOperationDefinitions: Vector[(String, OperationModel.NormalizedOperationDefinition)] =
       _service_operation_definitions
+    private[modeler] def normalizedServiceOperationDefinition(
+      serviceName: String,
+      operationName: String
+    ): Option[OperationModel.NormalizedOperationDefinition] =
+      for {
+        serviceclass <- service.classes.get(serviceName)
+        operation <- serviceclass.operations.operations.get(operationName)
+        normalized <- _normalized_service_operation(serviceName, operation)
+      } yield _merge_service_operation_metadata(normalized, serviceclass, operation)
     private[modeler] def valueInputFields(name: String): Option[Vector[OperationModel.FieldDefinition]] =
       _value_input_field_map.get(name)
     private[modeler] def definedServices(pkg: MPackage, entities: Vector[MEntity]): Vector[MService] =
