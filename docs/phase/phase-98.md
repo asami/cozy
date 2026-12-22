@@ -96,7 +96,7 @@ external repository edit or new CNCF Phase is part of this plan.
   "schemaVersion": "sm-workflow.phase-plan.v1",
   "plan": {
     "identity": "cozy-phase-98",
-    "revision": "1",
+    "revision": "2",
     "phase": "PHASE-98",
     "repository": "cozy",
     "steps": [
@@ -137,7 +137,8 @@ external repository edit or new CNCF Phase is part of this plan.
         "ownedPaths": [
           "src/test/fixtures/sales-order-cqrs",
           "src/test/scala/cozy/modeler",
-          "src/main/scala/cozy/modeler"
+          "src/main/scala/cozy/modeler",
+          "build.sbt"
         ],
         "dependencies": [
           "P98-01"
