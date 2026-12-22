@@ -26,7 +26,9 @@ private[modeler] object CqrsModelProjection {
     observedRevision: String,
     source: Location
   )
-  final case class ReadBinding(implementation: String, targetId: String)
+  sealed trait ReadBinding { def implementation: String }
+  final case class ByIdReadBinding(implementation: String, targetId: String) extends ReadBinding
+  final case class ListReadBinding(implementation: String, declaration: CqrsListQuery.Declaration) extends ReadBinding
   final case class Read(name: String, viewName: String, operation: Operation, binding: ReadBinding, source: Location)
   final case class Display(definition: LogicalUiProducer.Definition, source: Location)
   final case class Root(
@@ -117,13 +119,17 @@ private[modeler] object CqrsModelProjection {
           val operation = _operation(model, builder, operations, entity, declaration, "query")
           val binding = {
             val implementation = declaration.requireProperty("implementation")
-            val target = declaration.requireProperty("target id")
             if (!implementation.matches("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+"))
               invalid("incompatible binding", declaration.source, s"invalid IMPLEMENTATION '$implementation'")
-            val fields = operation.input.fields.filter(_.name == target)
-            if (operation.input.fields.size != 1 || fields.size != 1 || !fields.head.typeName.equalsIgnoreCase("entityid") || fields.head.multiplicity != MOne)
-              invalid("incompatible binding", declaration.source, s"'$target' requires exactly one input field, a required entityid")
-            ReadBinding(implementation, target)
+            CqrsListQuery.resolve(declaration, operation.input.fields, operation.output.fields) match {
+              case Some(list) => ListReadBinding(implementation, list)
+              case None =>
+                val target = declaration.requireProperty("target id")
+                val fields = operation.input.fields.filter(_.name == target)
+                if (operation.input.fields.size != 1 || fields.size != 1 || !fields.head.typeName.equalsIgnoreCase("entityid") || fields.head.multiplicity != MOne)
+                  invalid("incompatible binding", declaration.source, s"'$target' requires exactly one input field, a required entityid")
+                ByIdReadBinding(implementation, target)
+            }
           }
           Read(declaration.name, name, operation, binding, declaration.source)
         }
@@ -294,6 +300,9 @@ private[modeler] object CqrsModelProjection {
     roots.map { root =>
       val entity = declarations(model, "entity").find(_.name == root.entityName).get
       val view = requireOne(entity, "VIEW", entity.childrenNamed("view"))
+      if (!view.properties.exists(_._1 == "display") &&
+          components.exists(component => component.owner.componentName == root.componentName && component.v2.nonEmpty))
+        invalid("missing declaration", view.source, "v2 requires an explicitly selected DISPLAY")
       val displays = if (!view.properties.exists(_._1 == "display")) Vector.empty else {
         val name = view.requireProperty("display")
         val candidates = components.filter(_.owner.componentName == root.componentName)
@@ -302,6 +311,32 @@ private[modeler] object CqrsModelProjection {
           case Vector(value) => value
           case Vector() => invalid("missing declaration", view.source, s"DISPLAY '$name' is not declared")
           case _ => invalid("ambiguous declaration", view.source, s"DISPLAY '$name' identifies multiple displays")
+        }
+        components.filter(_.owner.componentName == root.componentName).foreach { component =>
+          component.v2.foreach { selection =>
+            val screens = LogicalUiV2Contract.selectScreens(component, selection, definition.screenId)
+            val resolved = LogicalUiV2Contract.resolve(model, root, selection)
+            val listfields = screens.list.itemFields
+            val detailfields = screens.detail.sections.flatMap(_.fields)
+            def _selected_(fields: Vector[LogicalUiProducer.Field], shape: ValueShape,
+              selected: Vector[LogicalUiV2Contract.FieldRef], amount: String): Unit = {
+              if (fields.exists(field => !selected.contains(LogicalUiV2Contract.FieldRef(shape.name, field.value.bindingId))) ||
+                  fields.count(_.value.bindingId == amount) != 1)
+                invalid("incompatible binding", selection.source, s"v2 presentation fields must select declared '${shape.name}' fields and one amount")
+              fields.foreach { field =>
+                val declaration = shape.fields.find(_.name == field.value.bindingId).get
+                val kind = declaration.typeName.toLowerCase(java.util.Locale.ROOT) match {
+                  case "string" => Some(LogicalUiProducer.StaticValueKind.Text)
+                  case "integer" | "decimal" => Some(LogicalUiProducer.StaticValueKind.Number)
+                  case _ => None
+                }
+                if (!kind.exists(k => field.value.allowedKinds == Vector(k)))
+                  invalid("incompatible binding", selection.source, s"presentation field '${field.id}' has incompatible kind or cardinality for '${shape.name}.${declaration.name}'")
+              }
+            }
+            _selected_(listfields, resolved.list.operation.output, selection.listFields, selection.listAmount)
+            _selected_(detailfields, resolved.detail.operation.output, selection.detailFields, selection.detailAmount)
+          }
         }
         val source = Location(Vector("LOGICAL-UI", definition.screenId), None)
         val reads = root.reads.filter(_.viewName == definition.viewBindingId)

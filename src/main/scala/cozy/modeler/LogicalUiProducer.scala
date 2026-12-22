@@ -14,7 +14,8 @@ private[modeler] object LogicalUiProducer {
   final case class SourceComponent(
     owner: ComponentOwner,
     provenance: CozyLogicalUiRuntime.SourceProvenance,
-    definitions: Vector[Definition]
+    definitions: Vector[Definition],
+    v2: Option[LogicalUiV2Contract.Selection] = None
   )
   final case class Definition(
     screenId: String, definitionRevision: String, viewBindingId: String, screen: Screen

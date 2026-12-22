@@ -448,6 +448,10 @@ class Modeler(
   }
 
   private def _make_scala(c: Context, smodel: SModel, pkg: String): SExpr = {
+    lazy val builder = smodel.model match {
+      case m: KaleidoxModel => ModelBuilder(m, predefinedResultCatalog, componentStyleCatalog)
+      case _ => RAISE.noReachDefect
+    }
     val findingdispositions = smodel.model match {
       case source: KaleidoxModel => CmlFindingDispositionScalaGenerator.fromModel(source) match {
         case Left(findings) => return SError(CmlFindingDispositionScalaGenerator.conclusion(findings))
@@ -467,7 +471,7 @@ class Modeler(
     if (generationTarget == ModelGenerationTarget.Library && validationmetadata.nonEmpty)
       return SError(ValidationMetadataScalaGenerator.libraryConclusion)
     val logicalui = smodel.model match {
-      case source: KaleidoxModel => LogicalUiScalaGenerator.fromModel(source) match {
+      case source: KaleidoxModel => LogicalUiScalaGenerator.fromModel(source, builder.cqrsContracts) match {
         case Left(diagnostic) => return SError(LogicalUiScalaGenerator.conclusion(diagnostic))
         case Right(realm) => realm
       }
@@ -481,7 +485,7 @@ class Modeler(
     val compositestatemachines = _composite_state_machine_definitions(smodel.model)
     val workflows = _workflow_definitions(smodel.model)
     val failuremodels = _failure_model_definitions(smodel.model)
-    val model = _make_model(smodel.model)
+    val model = builder.build()
     val g = new ScalaGenerator(env, model, compositestatemachines, workflows, generationTarget, failuremodels,
       logicalUi = logicalui, validationMetadata = validationmetadata)
     val targetpkg = _resolve_generate_package(model, pkg)
@@ -494,6 +498,10 @@ class Modeler(
   }
 
   private def _make_scala_value(c: Context, smodel: SModel, pkg: String): SExpr = {
+    lazy val builder = smodel.model match {
+      case m: KaleidoxModel => ModelBuilder(m, predefinedResultCatalog, componentStyleCatalog)
+      case _ => RAISE.noReachDefect
+    }
     val findingdispositions = smodel.model match {
       case source: KaleidoxModel => CmlFindingDispositionScalaGenerator.fromModel(source) match {
         case Left(findings) => return SError(CmlFindingDispositionScalaGenerator.conclusion(findings))
@@ -513,7 +521,7 @@ class Modeler(
     if (generationTarget == ModelGenerationTarget.Library && validationmetadata.nonEmpty)
       return SError(ValidationMetadataScalaGenerator.libraryConclusion)
     val logicalui = smodel.model match {
-      case source: KaleidoxModel => LogicalUiScalaGenerator.fromModel(source) match {
+      case source: KaleidoxModel => LogicalUiScalaGenerator.fromModel(source, builder.cqrsContracts) match {
         case Left(diagnostic) => return SError(LogicalUiScalaGenerator.conclusion(diagnostic))
         case Right(realm) => realm
       }
@@ -527,10 +535,6 @@ class Modeler(
     val compositestatemachines = _composite_state_machine_definitions(smodel.model)
     val workflows = _workflow_definitions(smodel.model)
     val failuremodels = _failure_model_definitions(smodel.model)
-    val builder = smodel.model match {
-      case m: KaleidoxModel => ModelBuilder(m, predefinedResultCatalog, componentStyleCatalog)
-      case _ => RAISE.noReachDefect
-    }
     if (generationTarget == ModelGenerationTarget.Library)
       ModelGenerationTarget.requireLibraryModel(builder, compositestatemachines, workflows, failuremodels)
     val model = builder.buildValue()

@@ -23,6 +23,219 @@ final class SalesOrderCqrsNormalizationSpec extends AnyWordSpec with Matchers wi
   )
 
   "SalesOrder CQRS normalization" should {
+    "admit an explicit bounded list declaration and reject malformed bindings" in {
+      Given("a list declaration with one limit and a revision-bearing row shape")
+      val source = Files.readString(_fixture)
+      val old = "- TARGET ID :: orderId\n\n##### readDetail"
+      val list = "- READ MODE :: list\n- LIMIT FIELD :: limit\n- MAX ROWS :: 64\n- IDENTITY FIELD :: id\n\n##### readDetail"
+      def _declaration_(text: String): CqrsModelSource.Declaration = {
+        val model = KaleidoxModel.parse(_config, _replace_first(source, old, text))
+        val entity = CqrsModelSource.declarations(model, "entity").find(_.name == "SalesOrder").get
+        entity.childrenNamed("view").head.childrenNamed("query").head.children.find(_.name == "readSummary").get
+      }
+      val declaration = _declaration_(list)
+      val location = declaration.source
+      def _field_(name: String, kind: String): CqrsModelSource.Field =
+        CqrsModelSource.Field(name, kind, org.goldenport.record.v2.MOne, location)
+      val input = Vector(_field_("limit", "int"))
+      val output = Vector(_field_("id", "string"), _field_("revision", "integer"))
+
+      When("the explicit declaration is resolved")
+      val resolved = CqrsListQuery.resolve(declaration, input, output)
+      Then("the bound and limit identity are retained")
+      resolved shouldBe Some(CqrsListQuery.Declaration("limit", 64, "id"))
+
+      And("missing, ambiguous and incompatible inputs are refused")
+      val invalid = Vector(
+        () => CqrsListQuery.resolve(_declaration_(list.replace("- MAX ROWS :: 64\n", "")), input, output),
+        () => CqrsListQuery.resolve(_declaration_(list.replace("64", "0")), input, output),
+        () => CqrsListQuery.resolve(_declaration_(list.replace("- MAX ROWS :: 64", "- MAX ROWS :: 64\n- MAX ROWS :: 32")), input, output),
+        () => CqrsListQuery.resolve(_declaration_(list.replace("- READ MODE :: list", "- READ MODE :: list\n- TARGET ID :: orderId")), input, output),
+        () => CqrsListQuery.resolve(_declaration_(list.replace("- READ MODE :: list\n", "")), input, output),
+        () => CqrsListQuery.resolve(_declaration_(list.replace("- LIMIT FIELD :: limit", "- LIMIT FIELD :: pageSize")), input, output),
+        () => CqrsListQuery.resolve(_declaration_(list.replace("- IDENTITY FIELD :: id", "- IDENTITY FIELD :: missing")), input, output),
+        () => CqrsListQuery.resolve(declaration, input :+ _field_("extra", "int"), output),
+        () => CqrsListQuery.resolve(declaration, input, output.filterNot(_.name == "revision")),
+        () => CqrsListQuery.resolve(declaration, input, Vector(_field_("id", "string"), _field_("revision", "long")))
+      )
+      invalid.foreach { run =>
+        val error = intercept[Exception](run())
+        error.getMessage should include ("ENTITY/SalesOrder/VIEW/QUERY/readSummary")
+      }
+      CqrsListQuery.resolve(_declaration_(old), Vector.empty, Vector.empty) shouldBe None
+    }
+
+    "refuse an explicit list over a detached revision entity" in {
+      Given("a list declaration on the existing detached model")
+      val source = _list_source(Files.readString(_fixture))
+      When("the ordinary generator encounters this declaration")
+      val error = intercept[Exception](_builder(source).build())
+      Then("it refuses instead of generating a by-ID read or synthesizing revisions")
+      error.getMessage should include ("ENTITY/SalesOrder/VIEW/QUERY/readSummary")
+      error.getMessage should include ("list snapshots require an embedded revision entity")
+    }
+
+    "generate a bounded Store list from embedded snapshots" in {
+      Given("the same list declaration with an explicit SimpleEntity revision model")
+      val source = _list_source(Files.readString(_fixture))
+      val base = "# ENTITY\n\n## SimpleEntity\n\n### ATTRIBUTE\n\n| name | type | multiplicity |\n|------|------|--------------|\n| id | entityid | 1 |\n\n## SalesOrder\n\n### features\n\nextends = [\"SimpleEntity\"]"
+      val withbase = _replace_first(source, "# ENTITY\n\n## SalesOrder", base)
+      val embedded = _replace_first(withbase,
+        "| id | entityid | 1 |\n| orderNumber | string | 1 |",
+        "| orderNumber | string | 1 |")
+      When("the ordinary modeler generates the Scala operation")
+      val model = _builder(embedded).build()
+      val realm = new ScalaGenerator(Environment.createJaJp(), model).generate(model.root).tree
+      def _contents_(node: TreeNode[Realm.Data]): Vector[String] =
+        node.getContent.collect { case data: Realm.StringData => data.string }.toVector ++
+          node.children.toVector.flatMap(_contents_)
+      val generated = _contents_(realm.backendRoot).mkString("\n")
+      Then("the query is bounded, uses authorized Store search, and checks the same snapshot identity and revision")
+      generated should include ("EntitySearchScope.Store")
+      generated should include ("EntityQuerySnapshots.embeddedC(found)")
+      generated should include ("found.data.size < limit")
+      generated should include ("snapshot.entity.id.value")
+      generated should include ("snapshot.revision.value")
+      generated should include ("OperationResponse.Json(io.circe.Json.fromValues(rows))")
+    }
+
+    "resolve v2 selections only against the explicitly named Query shapes" in {
+      Given("a bounded list and separate detail with Exchange-compatible row types")
+      val source = _list_source(Files.readString(_fixture))
+      val summary = _replace_first(source,
+        "| lineCount | int | 1 |\n| total | long | 1 |",
+        "| lineCount | integer | 1 |\n| total | integer | 1 |")
+      val detail = _replace_first(summary,
+        "## SalesOrderDetail\n\n### EXTENDS\n\nOperationResult\n\n### ATTRIBUTE\n\n| name | type | multiplicity |\n|------|------|--------------|\n| id | entityid | 1 |\n| orderNumber | string | 1 |\n| total | long | 1 |\n| observedRevision | long | 1 |",
+        "## SalesOrderDetail\n\n### EXTENDS\n\nOperationResult\n\n### ATTRIBUTE\n\n| name | type | multiplicity |\n|------|------|--------------|\n| id | string | 1 |\n| orderNumber | string | 1 |\n| total | integer | 1 |\n| revision | integer | 1 |")
+      val lines = _replace_first(detail,
+        "## SalesOrderDetailLine\n\n### ATTRIBUTE\n\n| name | type | multiplicity |\n|------|------|--------------|\n| lineNo | int | 1 |\n| sku | string | 1 |\n| unitPrice | long | 1 |\n| quantity | int | 1 |",
+        "## SalesOrderDetailLine\n\n### ATTRIBUTE\n\n| name | type | multiplicity |\n|------|------|--------------|\n| lineNo | integer | 1 |\n| sku | string | 1 |\n| unitPrice | long | 1 |\n| quantity | integer | 1 |")
+      val model = KaleidoxModel.parse(_config, lines)
+      val root = Modeler.ModelBuilder(model).cqrsContracts.loneElement
+      def _refs_(shape: String, names: String*): Vector[LogicalUiV2Contract.FieldRef] =
+        names.toVector.map(name => LogicalUiV2Contract.FieldRef(shape, name))
+      val selection = LogicalUiV2Contract.Selection("salesorder.display.Bindings.create", "orders", "SalesOrder",
+        "SalesOrderSummaryView", "SalesOrderDetailView",
+        _refs_("SalesOrderSummary", "id", "revision", "orderNumber", "total"),
+        _refs_("SalesOrderDetail", "id", "revision", "orderNumber", "total", "lines"),
+        "lines", _refs_("SalesOrderDetailLine", "lineNo", "quantity"), "lineNo", "total", "total", "quantity",
+        "JPY", "EA", "ja-JP", Some("changeLineQuantity"), root.source)
+
+      When("the v2 contract is resolved")
+      val resolved = LogicalUiV2Contract.resolve(model, root, selection)
+      Then("the distinct operations and nested group retain their declaration identities")
+      resolved.list.operation.definition.name shouldBe "readSummary"
+      resolved.detail.operation.definition.name shouldBe "readDetail"
+      resolved.group.name shouldBe "SalesOrderDetailLine"
+      And("wrong shapes, unselected keys and unsupported presentation semantics are refused")
+      Vector(
+        selection.copy(listFields = selection.listFields :+ LogicalUiV2Contract.FieldRef("SalesOrderDetail", "lines")),
+        selection.copy(groupFields = _refs_("SalesOrderDetailLine", "quantity")),
+        selection.copy(currency = "not-a-currency"),
+        selection.copy(unit = ""),
+        selection.copy(action = Some("missing"))
+      ).foreach { invalid =>
+        intercept[Exception](LogicalUiV2Contract.resolve(model, root, invalid))
+      }
+
+      And("an explicit v2 CML selection produces a provider and service registration")
+      val prologue = """sourceRevision = "1"
+v2Factory = "salesorder.display.Bindings.create"
+v2BindingId = "orders"
+v2ResourceType = "SalesOrder"
+v2ListView = "SalesOrderSummaryView"
+v2DetailView = "SalesOrderDetailView"
+v2ListFields = ["SalesOrderSummary.id", "SalesOrderSummary.revision", "SalesOrderSummary.orderNumber", "SalesOrderSummary.total"]
+v2DetailFields = ["SalesOrderDetail.id", "SalesOrderDetail.revision", "SalesOrderDetail.orderNumber", "SalesOrderDetail.total", "SalesOrderDetail.lines"]
+v2GroupField = "lines"
+v2GroupFields = ["SalesOrderDetailLine.lineNo", "SalesOrderDetailLine.quantity"]
+v2LineKey = "lineNo"
+v2ListAmount = "total"
+v2DetailAmount = "total"
+v2Quantity = "quantity"
+v2Currency = "JPY"
+v2Unit = "EA"
+v2Locale = "ja-JP"
+v2Action = "changeLineQuantity"
+"""
+      val listscreen = """## LIST
+screenId = "sales-order-list"
+definitionRevision = "1"
+viewBindingId = "SalesOrderSummaryView"
+title = "Sales orders"
+detailTarget = "sales-order-detail"
+
+### ITEM-FIELDS
+
+#### FIELD
+id = "order-number"
+label = "Order number"
+role = "content"
+bindingId = "orderNumber"
+allowedKinds = ["text"]
+
+#### FIELD
+id = "total"
+label = "Total"
+role = "content"
+bindingId = "total"
+allowedKinds = ["number"]
+
+"""
+      val withprologue = _replace_first(lines, "sourceRevision = \"1\"", prologue)
+      val v2source = _replace_first(withprologue, "## DETAIL\nscreenId = \"sales-order-detail\"",
+        listscreen + "## DETAIL\nscreenId = \"sales-order-detail\"")
+      val v2model = KaleidoxModel.parse(_config, v2source)
+      val v2builder = Modeler.ModelBuilder(v2model)
+      val generated = LogicalUiScalaGenerator.fromModel(v2model, v2builder.cqrsContracts).toOption.flatten.get
+      def _contents_(node: TreeNode[Realm.Data]): Vector[String] =
+        node.getContent.collect { case data: Realm.StringData => data.string }.toVector ++ node.children.toVector.flatMap(_contents_)
+      val emitted = _contents_(generated.backendRoot).mkString("\n")
+      emitted should include ("_root_.salesorder.display.Bindings.create(component)")
+      emitted should include ("DisplayV2Provider.queryBinding")
+      emitted should include ("salesorder.logicalui.SalesOrderCqrsDisplayV2Provider")
+      emitted should include ("\"SalesOrderSummary\" -> \"total\"")
+      emitted should include ("value.operation.componentId == component.componentId")
+
+      And("a differently typed screen sharing the detail view does not change typed selection")
+      val component = LogicalUiProducerCml.definitions(v2model).toOption.get.loneElement
+      val chosen = component.definitions.find(_.screenId == "sales-order-detail").get
+      val list = component.definitions.find(_.screenId == "sales-order-list").get
+      val auxiliary = list.copy(screenId = "auxiliary-list", viewBindingId = "SalesOrderDetailView")
+      val reordered = component.copy(definitions = auxiliary +: component.definitions)
+      val screens = LogicalUiV2Contract.selectScreens(reordered, component.v2.get, chosen.screenId)
+      screens.list shouldBe list.screen
+      screens.detail shouldBe chosen.screen
+      val auxiliarysource = listscreen.replace("sales-order-list", "auxiliary-list")
+        .replace("SalesOrderSummaryView", "SalesOrderDetailView")
+      val reorderedsource = _replace_first(v2source, "## LIST\nscreenId = \"sales-order-list\"",
+        auxiliarysource + "## LIST\nscreenId = \"sales-order-list\"")
+      val reorderedmodel = KaleidoxModel.parse(_config, reorderedsource)
+      val reorderedbuilder = Modeler.ModelBuilder(reorderedmodel)
+      val reorderedgenerated = LogicalUiScalaGenerator.fromModel(reorderedmodel, reorderedbuilder.cqrsContracts).toOption.flatten.get
+      _contents_(reorderedgenerated.backendRoot).mkString("\n") should include ("DisplayV2Provider.queryBinding")
+
+      And("incompatible presentation kinds and repeated ordinary fields are rejected")
+      val wrongkind = _replace_first(v2source,
+        "bindingId = \"orderNumber\"\nallowedKinds = [\"text\"]",
+        "bindingId = \"orderNumber\"\nallowedKinds = [\"number\"]")
+      val repeated = _replace_first(v2source,
+        "| revision | integer | 1 |\n| id | string | 1 |\n| orderNumber | string | 1 |",
+        "| revision | integer | 1 |\n| id | string | 1 |\n| orderNumber | string | * |")
+      Vector(
+        wrongkind -> "presentation field 'order-number' has incompatible kind or cardinality for 'SalesOrderSummary.orderNumber'",
+        repeated -> "'SalesOrderSummary.orderNumber' must be required and single-valued"
+      ).foreach { case (invalid, diagnostic) =>
+        val error = intercept[Exception] {
+          val invalidmodel = KaleidoxModel.parse(_config, invalid)
+          Modeler.ModelBuilder(invalidmodel).cqrsContracts
+        }
+        error.getMessage should include ("LOGICAL-UI")
+        error.getMessage should include (diagnostic)
+      }
+    }
+
     "retain query declaration provenance on the generated typed mapper call" in {
       Given("the ordinary authored fixture and its projected read declarations")
       val builder = Modeler.ModelBuilder(KaleidoxModel.load(_config, _fixture.toFile))
@@ -105,9 +318,9 @@ final class SalesOrderCqrsNormalizationSpec extends AnyWordSpec with Matchers wi
       root.reads.map(_.operation.output.fields.map(_.name)) shouldBe Vector(
         Vector("id", "orderNumber", "lineCount", "total"), Vector("id", "orderNumber", "total", "observedRevision", "lines")
       )
-      root.reads.map(x => (x.binding.implementation, x.binding.targetId)) shouldBe Vector(
-        ("salesorder.application.SalesOrderReads.readSummary", "orderId"),
-        ("salesorder.application.SalesOrderReads.readDetail", "orderId")
+      root.reads.map(_.binding) shouldBe Vector(
+        CqrsModelProjection.ByIdReadBinding("salesorder.application.SalesOrderReads.readSummary", "orderId"),
+        CqrsModelProjection.ByIdReadBinding("salesorder.application.SalesOrderReads.readDetail", "orderId")
       )
       component.operationDefinitions.filter(x => Set("readSummary", "readDetail").contains(x.name))
         .map(_.parameters.map(x => (x.name, x.datatype, x.multiplicity))) shouldBe
@@ -368,6 +581,17 @@ allowedKinds = ["text"]
 
   private def _builder(source: String): Modeler.ModelBuilder =
     Modeler.ModelBuilder(KaleidoxModel.parse(_config, source))
+
+  private def _list_source(source: String): String = {
+    val withbinding = _replace_first(source, "- TARGET ID :: orderId\n\n##### readDetail",
+      "- READ MODE :: list\n- LIMIT FIELD :: limit\n- MAX ROWS :: 64\n- IDENTITY FIELD :: id\n\n##### readDetail")
+    val withinput = _replace_first(withbinding,
+      "## ReadSalesOrderSummary\n\n| name | type | multiplicity |\n|------|------|--------------|\n| orderId | entityid | 1 |",
+      "## ReadSalesOrderSummary\n\n| name | type | multiplicity |\n|------|------|--------------|\n| limit | int | 1 |")
+    _replace_first(withinput,
+      "## SalesOrderSummary\n\n### EXTENDS\n\nOperationResult\n\n### ATTRIBUTE\n\n| name | type | multiplicity |\n|------|------|--------------|\n| id | entityid | 1 |",
+      "## SalesOrderSummary\n\n### EXTENDS\n\nOperationResult\n\n### ATTRIBUTE\n\n| name | type | multiplicity |\n|------|------|--------------|\n| revision | integer | 1 |\n| id | string | 1 |")
+  }
 
   private def _replace_first(source: String, original: String, replacement: String): String = {
     val index = source.indexOf(original)

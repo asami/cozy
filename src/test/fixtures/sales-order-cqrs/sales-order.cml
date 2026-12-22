@@ -100,6 +100,22 @@ OperationResult
 | lineCount | int | 1 |
 | total | long | 1 |
 
+## SalesOrderListRow
+
+### EXTENDS
+
+OperationResult
+
+### ATTRIBUTE
+
+| name | type | multiplicity |
+|------|------|--------------|
+| id | string | 1 |
+| orderNumber | string | 1 |
+| lineCount | int | 1 |
+| total | long | 1 |
+| revision | long | 1 |
+
 ## SalesOrderDetail
 
 ### EXTENDS

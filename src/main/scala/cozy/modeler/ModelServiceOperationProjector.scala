@@ -296,7 +296,6 @@ private[modeler] final class ModelServiceOperationProjector(
         CqrsModelSource.invalid("incompatible binding", read.source,
           s"ENTITY '${root.entityName}' must resolve to one component entity")
       val entity = candidates.head
-      val binding = read.binding
       val outputname = read.operation.output.name
       val output = canonicalTypeBindings.flatMap(_.values.get(outputname)).orElse(_value_model_class(outputname))
         .getOrElse(CqrsModelSource.invalid("missing normalization", read.source,
@@ -307,16 +306,46 @@ private[modeler] final class ModelServiceOperationProjector(
       val sourceentity = context.entity.classes.values.find { c =>
         c.name == entity.name || _package_token(c.name) == _package_token(entity.name)
       }
-      val load = if (sourceentity.exists(typeProjector.inheritsSimpleEntity))
-        "entity_load_snapshot" else "entity_load_detached"
       val source = read.source.toString.replaceAll("[^A-Za-z0-9_./() -]", "_")
-      MOperation.queryBody(opname, List(MParameter(binding.targetId, MObjectRef.entityId)), MResult(projected), desc, access) {
-        blockFor(
-          s"snapshot <- $load[$wholeclass](action.`${binding.targetId}`)",
-          s"result <- exec_from((${binding.implementation}(snapshot.entity, snapshot.revision): org.goldenport.Consequence[$outputclass])) /* CML $source */"
-        )(
-          "OperationResponse.create(result.toRecord())"
-        )
+      read.binding match {
+        case binding: CqrsModelProjection.ByIdReadBinding =>
+          val load = if (sourceentity.exists(typeProjector.inheritsSimpleEntity))
+            "entity_load_snapshot" else "entity_load_detached"
+          MOperation.queryBody(opname, List(MParameter(binding.targetId, MObjectRef.entityId)), MResult(projected), desc, access) {
+            blockFor(
+              s"snapshot <- $load[$wholeclass](action.`${binding.targetId}`)",
+              s"result <- exec_from((${binding.implementation}(snapshot.entity, snapshot.revision): org.goldenport.Consequence[$outputclass])) /* CML $source */"
+            )("OperationResponse.create(result.toRecord())")
+          }
+        case binding: CqrsModelProjection.ListReadBinding =>
+          if (!sourceentity.exists(typeProjector.inheritsSimpleEntity))
+            CqrsModelSource.invalid("unsupported declaration", read.source,
+              "list snapshots require an embedded revision entity")
+          val list = binding.declaration
+          MOperation.queryBody(opname, List(MParameter(list.limitField, MDataType(org.goldenport.record.v2.XInt))), MResult(projected), desc, access) {
+            blockFor(
+              s"""limit <- exec_from(if (action.`${list.limitField}` > 0 && action.`${list.limitField}` <= ${list.maxRows}) org.goldenport.Consequence.success(action.`${list.limitField}`) else org.goldenport.Consequence.argumentInvalid("Invalid list limit"))""",
+              "query = org.goldenport.cncf.directive.Query.withControls(org.goldenport.cncf.directive.Query.fromRecord(org.goldenport.record.Record.empty), org.goldenport.record.Record.dataAuto(\"limit\" -> limit))",
+              s"found <- entity_search(org.goldenport.cncf.entity.EntityQuery[$wholeclass]($wholeclass.collectionId, query, org.goldenport.cncf.entity.EntitySearchScope.Store))",
+              "snapshots <- exec_from(if (found.data.size < limit) org.goldenport.cncf.entity.EntityQuerySnapshots.embeddedC(found) else org.goldenport.Consequence.argumentInvalid(\"List bound reached\"))",
+              s"""rows <- exec_from(snapshots.foldLeft(org.goldenport.Consequence.success(Vector.empty[io.circe.Json])) {
+                 |  (previous, snapshot) => previous.flatMap { accumulated =>
+                 |    (${binding.implementation}(snapshot.entity, snapshot.revision): org.goldenport.Consequence[$outputclass]).flatMap { value =>
+                 |      org.goldenport.record.io.RecordEncoder().jsonC(value.toRecord()).flatMap { encoded =>
+                 |        io.circe.parser.parse(encoded).fold(
+                 |          _ => org.goldenport.Consequence.argumentInvalid[io.circe.Json]("Invalid list row"),
+                 |          org.goldenport.Consequence.success)
+                 |      }.flatMap { row =>
+                 |        val matches = row.hcursor.get[String](${_scala_string_literal(list.identityField)}).toOption.contains(snapshot.entity.id.value) &&
+                 |          row.hcursor.get[Long]("revision").toOption.contains(snapshot.revision.value) && snapshot.revision.value > 0
+                 |        if (matches) org.goldenport.Consequence.success(accumulated :+ row)
+                 |        else org.goldenport.Consequence.argumentInvalid("List row snapshot mismatch")
+                 |      }
+                 |    }
+                 |  }
+                 |}) /* CML $source */""".stripMargin
+            )("org.goldenport.protocol.operation.OperationResponse.Json(io.circe.Json.fromValues(rows))")
+          }
       }
     }
 
@@ -358,7 +387,7 @@ private[modeler] final class ModelServiceOperationProjector(
       val result = command.operation.output.fields.zipWithIndex.map { case (field, index) =>
         s"${_scala_string_literal(field.name)} -> resultfield$index"
       }.mkString(", ")
-      val call = s"_ <- aggregate_command_observed[$aggregateclass](${_scala_string_literal(aggregatename)}, action.`$target`, ${_scala_string_literal(command.name)}, revision)(current => $implementation(current${if (args.nonEmpty) ", " + args.mkString(", ") else ""}))"
+      val call = s"_ <- exec_from(aggregate_update_observed_snapshot_c[$aggregateclass](${_scala_string_literal(aggregatename)}, action.`$target`, ${_scala_string_literal(command.name)}, revision)(current => $implementation(current${if (args.nonEmpty) ", " + args.mkString(", ") else ""})))"
       MOperation.commandBody(opname, List(MParameter("input", value)), MResult(typeProjector.projectValue(output)), desc, access) {
         blockFor(
           s"revision <- exec_from(org.simplemodeling.model.datatype.EntityRevision.createC(action.`$revision`))",
