@@ -33,6 +33,9 @@ salesorder
 - OPERATION :: SalesOrderService.changeLineQuantity
 - INPUT :: ChangeLineQuantity
 - EVENT :: salesOrderLineQuantityChanged
+- IMPLEMENTATION :: salesorder.application.SalesOrderCommands.changeLineQuantity
+- TARGET ID :: orderId
+- OBSERVED REVISION :: observedRevision
 
 ### VIEW
 

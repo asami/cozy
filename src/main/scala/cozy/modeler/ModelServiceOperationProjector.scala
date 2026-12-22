@@ -253,7 +253,15 @@ private[modeler] final class ModelServiceOperationProjector(
           condition = a.condition
         )
       )
-      opdef.map(_.kind) match {
+      val bindings = cqrsContracts.filter(root => entities.exists(_.name == root.entityName)).flatMap(root => root.commands.filter(command =>
+        command.operation.serviceName == servicename &&
+          command.operation.definition.name == opname).map(command => root -> command))
+      if (bindings.size > 1)
+        CqrsModelSource.invalid("ambiguous binding", bindings.head._2.source,
+          s"SERVICE operation '$servicename.$opname' is bound by multiple aggregate commands")
+      if (bindings.nonEmpty)
+        _bound_command_operation(opname, desc, access, bindings.head._1, bindings.head._2, entities)
+      else opdef.map(_.kind) match {
         case Some(OperationModel.OperationKind.Query) =>
           val query = _defined_query_service_operation(opname, desc, implementation, entity, access)
           if (implementation.nonEmpty || p.parameters.nonEmpty) query
@@ -266,6 +274,57 @@ private[modeler] final class ModelServiceOperationProjector(
             _with_structured_command_input(command, p, opdef)
       }
     }
+
+    private def _bound_command_operation(
+      opname: String,
+      desc: Description,
+      access: Option[MComponent.OperationAccess],
+      root: CqrsModelProjection.Root,
+      command: CqrsModelProjection.Command,
+      entities: Vector[MEntity]
+    ): MOperation = {
+      val candidates = entities.filter(_.name == root.entityName)
+      if (candidates.size != 1)
+        CqrsModelSource.invalid("incompatible binding", command.source,
+          s"AGGREGATE '${root.entityName}' must resolve to one component entity")
+      val entity = candidates.head
+      val input = command.operation.input
+      val attributes = input.fields.map { field =>
+        MAttribute(Designation.nameLabel(field.name, None), MAttributeType.create(field.typeName),
+          MMultiplicity(field.multiplicity), Nil, None)
+      }.toList
+      val value = MDomainValue(Description.name(input.name), MPackageRef(entity.packageName),
+        Nil, None, Nil, Nil, attributes, Nil)
+      val outputname = command.operation.output.name
+      val output = canonicalTypeBindings.flatMap(_.values.get(outputname)).orElse(_value_model_class(outputname))
+        .getOrElse(CqrsModelSource.invalid("missing normalization", command.source,
+          s"OUTPUT '$outputname' has no projected value"))
+      val target = command.targetId
+      val revision = command.observedRevision
+      val args = input.fields.filterNot(field => field.name == target || field.name == revision)
+        .map(field => s"action.`${field.name}`")
+      val implementation = command.implementation
+      val aggregateclass = Vector(entity.packageName, _aggregate_package(_aggregate_name(entity)),
+        StringUtils.makeTitle(entity.name)).filter(_.nonEmpty).mkString(".")
+      val aggregatename = _package_token(entity.name)
+      val resultbindings = command.operation.output.fields.zipWithIndex.map { case (field, index) =>
+        s"resultfield$index <- exec_from(org.simplemodeling.model.value.ModelValueEncoder.encodeC(action.`${field.name}`))"
+      }
+      val result = command.operation.output.fields.zipWithIndex.map { case (field, index) =>
+        s"${_scala_string_literal(field.name)} -> resultfield$index"
+      }.mkString(", ")
+      val call = s"_ <- aggregate_command_observed[$aggregateclass](${_scala_string_literal(aggregatename)}, action.`$target`, ${_scala_string_literal(command.name)}, revision)(current => $implementation(current${if (args.nonEmpty) ", " + args.mkString(", ") else ""}))"
+      MOperation.commandBody(opname, List(MParameter("input", value)), MResult(typeProjector.projectValue(output)), desc, access) {
+        blockFor(
+          s"revision <- exec_from(org.simplemodeling.model.datatype.EntityRevision.createC(action.`$revision`))",
+          (resultbindings :+ call): _*
+        )(
+          s"OperationResponse.create(org.goldenport.record.Record.dataAuto($result))"
+        )
+      }
+    }
+
+    private def _value_model_class(name: String): Option[ValueClass] = context.value.classes.get(name)
 
     private def _selected_input_value(
       source: ServiceModel.ServiceClass.Operation,

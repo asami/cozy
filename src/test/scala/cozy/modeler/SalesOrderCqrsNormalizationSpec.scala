@@ -50,7 +50,7 @@ final class SalesOrderCqrsNormalizationSpec extends AnyWordSpec with Matchers wi
       lines.source.sectionPath shouldBe Vector("RELATIONSHIP", "SalesOrder.lines")
       lines.value.fields.map(_.name) shouldBe Vector("lineNo", "sku", "unitPrice", "quantity", "subtotal")
 
-      And("the named command resolves its ordered inputs and event without supplying a business implementation")
+      And("the named command resolves its ordered inputs, event and supplied implementation")
       val command = root.commands.loneElement
       command.name shouldBe "changeLineQuantity"
       command.operation.serviceName shouldBe "SalesOrderService"
@@ -62,7 +62,9 @@ final class SalesOrderCqrsNormalizationSpec extends AnyWordSpec with Matchers wi
       )
       command.events.map(_.sectionPath) shouldBe Vector(Vector("EVENT", "salesOrderLineQuantityChanged"))
       root.sourceEvents shouldBe command.events
-      command.implementation shouldBe None
+      command.implementation shouldBe "salesorder.application.SalesOrderCommands.changeLineQuantity"
+      command.targetId shouldBe "orderId"
+      command.observedRevision shouldBe "observedRevision"
 
       And("the reads preserve distinct View and output identities and bind the Display to the detail shape")
       root.reads.map(read => (read.name, read.viewName, read.operation.output.name)) shouldBe Vector(
@@ -83,6 +85,49 @@ final class SalesOrderCqrsNormalizationSpec extends AnyWordSpec with Matchers wi
       root.displays.map(display => (display.definition.screenId, display.definition.viewBindingId)) shouldBe Vector(
         "sales-order-detail" -> "SalesOrderDetailView"
       )
+    }
+
+    "keep the aggregate command identity distinct from its typed service operation" in {
+      Given("a command alias that still selects the original service operation")
+      val source = _replace_first(Files.readString(_fixture), "##### changeLineQuantity", "##### reviseQuantity")
+      val builder = _builder(source)
+
+      When("the component and service are projected")
+      val component = builder.build().elements.collect {
+        case item: MComponent with MComponent.Core.Holder if item.entities.exists(_.name == "SalesOrder") => item
+      }.loneElement
+      val command = builder.cqrsContracts.loneElement.commands.loneElement
+      val operation = component.operationDefinitions.filter(item =>
+        item.serviceName.contains("SalesOrderService") && item.name == "changeLineQuantity").loneElement
+
+      Then("the selected service preserves all input contracts while the command retains its authored alias")
+      command.name shouldBe "reviseQuantity"
+      command.operation.serviceName shouldBe "SalesOrderService"
+      operation.parameters.map(item => (item.name, item.datatype, item.multiplicity)) shouldBe Vector(
+        ("orderId", "entityid", "1"), ("lineNo", "int", "1"), ("quantity", "int", "1"),
+        ("observedRevision", "long", "1")
+      )
+      component.aggregateDefinitions.flatMap(_.commands.map(_.name)) should contain ("reviseQuantity")
+      component.operationDefinitions.filter(item =>
+        item.kind == "COMMAND" && item.inputValueKind == "ENTITY_UPDATE").map(_.name).toSet shouldBe
+        Set("updateSalesOrder", "updateSalesOrderRecord")
+    }
+
+    "retain declared access on the bound service and operation" in {
+      Given("the same binding with a service-operation access declaration")
+      val source = _replace_first(Files.readString(_fixture),
+        "##### TYPE\n\nCOMMAND\n\n##### INPUT",
+        "##### TYPE\n\nCOMMAND\n\n##### ACCESS\n\n###### POLICY\n\nmanager_only\n\n##### INPUT")
+
+      When("the producer projects the component")
+      val component = _builder(source).build().elements.collect {
+        case item: MComponent with MComponent.Core.Holder if item.entities.exists(_.name == "SalesOrder") => item
+      }.loneElement
+
+      Then("both the operation definition and executable service retain the access policy")
+      component.operationDefinitions.find(_.name == "changeLineQuantity").flatMap(_.access).map(_.policy) shouldBe Some("manager_only")
+      component.services.find(_.name == "SalesOrderService").get.operations
+        .find(_.name == "changeLineQuantity").flatMap(_.access).map(_.policy) shouldBe Some("manager_only")
     }
 
     "preserve the projection when the same file is loaded from an otherwise empty directory" in {
@@ -137,6 +182,15 @@ final class SalesOrderCqrsNormalizationSpec extends AnyWordSpec with Matchers wi
         ("| lineNo | int | 1 |", "| lineNo | int | 1 |\n| lineNo | int | 1 |", "VALUE/SalesOrderItem", "duplicate field 'lineNo'"),
         ("| lineNo | int | 1 |", "| lineNo | int | nonsense |", "VALUE/SalesOrderItem/ATTRIBUTE/lineNo", "invalid multiplicity 'nonsense'"),
         ("| lines | SalesOrderDetailLine | * |", "| lines | MissingDetailLine | * |", "VALUE/SalesOrderDetail/ATTRIBUTE/lines", "MissingDetailLine"),
+        ("- IMPLEMENTATION :: salesorder.application.SalesOrderCommands.changeLineQuantity\n", "", "ENTITY/SalesOrder/AGGREGATE/COMMAND/changeLineQuantity", "implementation"),
+        ("- IMPLEMENTATION :: salesorder.application.SalesOrderCommands.changeLineQuantity\n- TARGET ID :: orderId\n- OBSERVED REVISION :: observedRevision\n", "", "ENTITY/SalesOrder/AGGREGATE/COMMAND/changeLineQuantity", "implementation"),
+        ("- TARGET ID :: orderId", "- TARGET ID :: missing", "ENTITY/SalesOrder/AGGREGATE/COMMAND/changeLineQuantity", "missing"),
+        ("- OBSERVED REVISION :: observedRevision", "- OBSERVED REVISION :: quantity", "ENTITY/SalesOrder/AGGREGATE/COMMAND/changeLineQuantity", "quantity"),
+        ("- OPERATION :: SalesOrderService.changeLineQuantity", "- OPERATION :: SalesOrderService.missing", "ENTITY/SalesOrder/AGGREGATE/COMMAND/changeLineQuantity", "missing"),
+        ("##### ENTITY\n\nSalesOrder\n\n##### TYPE\n\nCOMMAND", "##### ENTITY\n\nOtherOrder\n\n##### TYPE\n\nCOMMAND", "SERVICE/SalesOrderService/OPERATION/changeLineQuantity", "SalesOrder"),
+        ("- INPUT :: ChangeLineQuantity", "- INPUT :: ReadSalesOrderSummary", "ENTITY/SalesOrder/AGGREGATE/COMMAND/changeLineQuantity", "INPUT"),
+        ("###### TYPE\n\nChangeLineQuantityResult", "###### TYPE\n\nMissingResult", "SERVICE/SalesOrderService/OPERATION/changeLineQuantity", "MissingResult"),
+        ("- TARGET ID :: orderId", "- TARGET ID :: orderId\n- TARGET ID :: orderId", "ENTITY/SalesOrder/AGGREGATE/COMMAND/changeLineQuantity", "target id"),
         ("\nReadSalesOrderSummary\n", "\nChangeLineQuantity\n", "SERVICE/SalesOrderService/OPERATION/readSummary", "must name a query"),
         ("- DISPLAY :: sales-order-detail", "- DISPLAY :: missing-display", "ENTITY/SalesOrder/VIEW", "missing-display"),
         ("viewBindingId = \"SalesOrderDetailView\"", "viewBindingId = \"MissingView\"", "LOGICAL-UI/sales-order-detail", "MissingView"),

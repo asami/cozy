@@ -567,12 +567,17 @@ lazy val salesOrderCqrsFixture = (project in file("src/test/fixtures/sales-order
       val input = baseDirectory.value / "sales-order.cml"
       val metadata = target.value / "cozy"
       val log = streams.value.log
+      val identity = org.goldenport.cozy.CozyProjectIdentityContract
+        .requireAdmitted(cozyProjectMetadata.value, scalaBinaryVersion.value)
+      val namespace = identity.canonicalNamespace.getOrElse(sys.error("SalesOrder fixture identity has no canonical namespace"))
+      val componentid = identity.canonicalLocalId.getOrElse(sys.error("SalesOrder fixture identity has no canonical local ID"))
       IO.delete(output)
       IO.delete(metadata)
       IO.createDirectory(output)
       (root / Compile / runner).value.run(
         "cozy.Cozy", (root / Compile / fullClasspath).value.files,
-        Seq("modeler-scala", input.getAbsolutePath, "--save", output.getAbsolutePath), log
+        Seq("modeler-scala", input.getAbsolutePath, "--save", output.getAbsolutePath,
+          "--component-namespace", namespace, "--component-id", componentid), log
       ).get
       val sources = (output ** "*.scala").get
       if (sources.isEmpty) sys.error("SalesOrder CML generation produced no Scala sources")

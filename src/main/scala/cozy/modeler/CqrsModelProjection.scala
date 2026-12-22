@@ -21,7 +21,9 @@ private[modeler] object CqrsModelProjection {
     name: String,
     operation: Operation,
     events: Vector[Location],
-    implementation: Option[String],
+    implementation: String,
+    targetId: String,
+    observedRevision: String,
     source: Location
   )
   final case class Read(name: String, viewName: String, operation: Operation, source: Location)
@@ -76,7 +78,33 @@ private[modeler] object CqrsModelProjection {
           if (operation.input.name != declaredinput)
             invalid("incompatible binding", declaration.source, s"INPUT '$declaredinput' differs from '${operation.input.name}'")
           val events = _events(model, declaration, command.events)
-          Command(declaration.name, operation, events, command.implementation, declaration.source)
+          val implementation = declaration.requireProperty("implementation")
+          val target = declaration.requireProperty("target id")
+          val revision = declaration.requireProperty("observed revision")
+          if (!implementation.matches("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+"))
+            invalid("incompatible binding", declaration.source, s"invalid IMPLEMENTATION '$implementation'")
+          def _required_field_(name: String, typename: String): Unit = {
+            val fields = operation.input.fields.filter(_.name == name)
+            if (fields.size != 1 || !fields.head.typeName.equalsIgnoreCase(typename) || fields.head.multiplicity != MOne)
+              invalid("incompatible binding", declaration.source, s"'$name' requires a single required $typename input")
+          }
+          _required_field_(target, "entityid")
+          _required_field_(revision, "long")
+          if (target == revision)
+            invalid("incompatible binding", declaration.source, "TARGET ID and OBSERVED REVISION must be distinct")
+          if (operation.output.fields.exists { output =>
+            !operation.input.fields.exists(input => input.name == output.name &&
+              input.typeName.equalsIgnoreCase(output.typeName) && input.multiplicity == output.multiplicity)
+          })
+            invalid("incompatible binding", declaration.source, "OUTPUT fields must resolve to matching input fields")
+          if ((operation.input.fields ++ operation.output.fields).exists(field =>
+            !field.name.matches("[A-Za-z_][A-Za-z0-9_]*")))
+            invalid("incompatible binding", declaration.source, "typed binding fields must be Scala identifiers")
+          val conventional = Set(s"update${entity.name}", s"update${entity.name}Record")
+          if (conventional.contains(operation.definition.name))
+            invalid("ambiguous binding", declaration.source,
+              s"operation '${operation.serviceName}.${operation.definition.name}' collides with a conventional update")
+          Command(declaration.name, operation, events, implementation, target, revision, declaration.source)
         }
         val reads = querydeclarations.map { declaration =>
           requireOne(declaration, declaration.name, querydeclarations.filter(_.name == declaration.name))

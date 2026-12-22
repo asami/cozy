@@ -26,6 +26,19 @@ final class SalesOrderPackageSpec extends AnyWordSpec with Matchers with GivenWh
         "changeLineQuantity", "readSummary", "readDetail", "updateSalesOrder", "updateSalesOrderRecord"
       )
       component.operationDefinitions.flatMap(_.entityName).distinct shouldBe Vector("SalesOrder")
+      val commands = component.operationDefinitions.filter(_.name == "changeLineQuantity")
+      commands.size shouldBe 1
+      commands.head.parameters.map(field => (field.name, field.datatype, field.multiplicity)) shouldBe Vector(
+        ("orderId", "entityid", "1"), ("lineNo", "int", "1"), ("quantity", "int", "1"),
+        ("observedRevision", "long", "1")
+      )
+      commands.head.resultFields.map(field => (field.name, field.datatype)) shouldBe Vector("orderId" -> "entityid")
+      val fields: (SalesOrderCqrsComponent.SalesOrderServiceService.ChangeLineQuantity =>
+        (org.simplemodeling.model.datatype.EntityId, Int, Int, Long)) = action =>
+          (action.orderId, action.lineNo, action.quantity, action.observedRevision)
+      fields should not be null
+      component.aggregateDefinitions.flatMap(_.commands).map(command => (command.name, command.implementation)) shouldBe
+        Vector("changeLineQuantity" -> Some("salesorder.application.SalesOrderCommands.changeLineQuantity"))
       views.flatMap(_.queries.map(_.name)) shouldBe Vector("read_summary", "read_detail")
       views.flatMap(_.sourceEvents) shouldBe Vector("sales_order_line_quantity_changed")
       And("event routing and subscriptions remain explicitly unsupported at this baseline")

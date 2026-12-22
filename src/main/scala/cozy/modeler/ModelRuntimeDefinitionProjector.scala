@@ -337,9 +337,11 @@ private[modeler] final class ModelRuntimeDefinitionProjector(
           },
           childEntityBindings = operationRelationshipBindings.get(x.name).map(_.childEntityBindings).getOrElse(Vector.empty),
           associationBinding = operationRelationshipBindings.get(x.name).flatMap(_.associationBinding),
-          parameters = x.parameters.map { p =>
-            _operation_field(p)
-          },
+          parameters = cqrsContracts.flatMap(_.commands).find(command =>
+            command.operation.serviceName == owner &&
+              command.operation.definition.name == x.name).map(_.operation.input.fields.map { field =>
+                MComponent.OperationField(field.name, field.typeName, field.multiplicity.mark)
+              }).getOrElse(x.parameters.map(_operation_field)),
           resultFields = _operation_result_fields(x.outputType),
           serviceName = Some(owner)
         )
