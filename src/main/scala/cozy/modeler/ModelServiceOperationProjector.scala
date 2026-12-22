@@ -381,13 +381,58 @@ private[modeler] final class ModelServiceOperationProjector(
       val aggregateclass = Vector(entity.packageName, _aggregate_package(_aggregate_name(entity)),
         StringUtils.makeTitle(entity.name)).filter(_.nonEmpty).mkString(".")
       val aggregatename = _package_token(entity.name)
+      val keys = input.fields.filter(_.name == "requestKey")
+      val eventful = keys.nonEmpty
+      if (eventful) {
+        val sourceentity = context.entity.classes.values.find { c =>
+          c.name == entity.name || _package_token(c.name) == _package_token(entity.name)
+        }
+        if (keys.size != 1 || !keys.head.typeName.equalsIgnoreCase("string") ||
+            keys.head.multiplicity != org.goldenport.record.v2.MOne ||
+            target == "requestKey" || revision == "requestKey" || command.events.isEmpty ||
+            !sourceentity.exists(typeProjector.inheritsSimpleEntity))
+          CqrsModelSource.invalid("incompatible binding", command.source,
+            "requestKey requires one mandatory string, a declared event, and an embedded revision Aggregate")
+      }
       val resultbindings = command.operation.output.fields.zipWithIndex.map { case (field, index) =>
         s"resultfield$index <- exec_from(org.simplemodeling.model.value.ModelValueEncoder.encodeC(action.`${field.name}`))"
       }
       val result = command.operation.output.fields.zipWithIndex.map { case (field, index) =>
         s"${_scala_string_literal(field.name)} -> resultfield$index"
       }.mkString(", ")
-      val call = s"_ <- exec_from(aggregate_update_observed_snapshot_c[$aggregateclass](${_scala_string_literal(aggregatename)}, action.`$target`, ${_scala_string_literal(command.name)}, revision)(current => $implementation(current${if (args.nonEmpty) ", " + args.mkString(", ") else ""})))"
+      val call = if (!eventful) {
+        s"_ <- exec_from(aggregate_update_observed_snapshot_c[$aggregateclass](${_scala_string_literal(aggregatename)}, action.`$target`, ${_scala_string_literal(command.name)}, revision)(current => $implementation(current${if (args.nonEmpty) ", " + args.mkString(", ") else ""})))"
+      } else {
+        val fields = input.fields.filterNot(field => Set(target, revision, "requestKey").contains(field.name))
+        val argumenttype = "org.goldenport.cncf.datastore.ComponentMutationArguments"
+        val parts = fields.zipWithIndex.map { case (field, index) =>
+          if (field.multiplicity != org.goldenport.record.v2.MOne)
+            CqrsModelSource.invalid("unsupported declaration", field.source,
+              s"event command argument '${field.name}' must be a required scalar")
+          val (constructor, pattern, expression, guard) = field.typeName.toLowerCase match {
+            case "string" => ("Text", s"value$index", s"value$index", None)
+            case "int" => ("Integer", s"value$index", s"value$index.toInt", Some(s"value$index >= Int.MinValue && value$index <= Int.MaxValue"))
+            case "long" => ("Integer", s"value$index", s"value$index", None)
+            case "boolean" => ("Bool", s"value$index", s"value$index", None)
+            case _ => CqrsModelSource.invalid("unsupported declaration", field.source,
+              s"unsupported event command argument '${field.name}': ${field.typeName}")
+          }
+          val encoded = s"${_scala_string_literal(field.name)} -> $argumenttype.$constructor(action.`${field.name}`)"
+          val matched = s"(${_scala_string_literal(field.name)}, $argumenttype.$constructor($pattern))"
+          (encoded, matched, expression, guard)
+        }
+        val encoded = parts.map(_._1).mkString(", ")
+        val matched = parts.map(_._2).mkString(", ")
+        val arguments = parts.map(_._3).mkString(", ")
+        val guards = parts.flatMap(_._4)
+        val guard = if (guards.isEmpty) "" else " if " + guards.mkString(" && ")
+        s"""_ <- exec_from(aggregate_update_observed_with_events_c[$aggregateclass](${_scala_string_literal(aggregatename)}, action.`$target`, ${_scala_string_literal(command.name)}, revision, action.`requestKey`, $argumenttype.ObjectValue(Vector($encoded)))($aggregateclass.createC) { (current, canonical) =>
+           |  canonical match {
+           |    case $argumenttype.ObjectValue(Vector($matched))$guard => $implementation(current${if (arguments.nonEmpty) ", " + arguments else ""})
+           |    case _ => org.goldenport.Consequence.argumentInvalid("Invalid canonical command arguments")
+           |  }
+           |})""".stripMargin
+      }
       MOperation.commandBody(opname, List(MParameter("input", value)), MResult(typeProjector.projectValue(output)), desc, access) {
         blockFor(
           s"revision <- exec_from(org.simplemodeling.model.datatype.EntityRevision.createC(action.`$revision`))",

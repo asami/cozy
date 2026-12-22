@@ -651,7 +651,10 @@ lazy val salesOrderDisplayV2Fixture = (project in file("src/test/fixtures/sales-
       val embedded = replaceOne(original, "# ENTITY\n\n## SalesOrder", baseEntity)
       val entityAttributes = baseEntity + "\n\n### ATTRIBUTE\n\n| name | type | multiplicity |\n|------|------|--------------|\n"
       val noDuplicateId = replaceOne(embedded, entityAttributes + "| id | entityid | 1 |\n| orderNumber | string | 1 |", entityAttributes + "| orderNumber | string | 1 |")
-      val views = replaceOne(noDuplicateId, "- VIEWS :: SalesOrderSummaryView, SalesOrderDetailView",
+      val commandInput = "## ChangeLineQuantity\n\n| name | type | multiplicity |\n|------|------|--------------|\n| orderId | entityid | 1 |\n| lineNo | int | 1 |\n| quantity | int | 1 |\n| observedRevision | long | 1 |"
+      val eventInput = replaceOne(noDuplicateId, commandInput,
+        commandInput + "\n| requestKey | string | 1 |")
+      val views = replaceOne(eventInput, "- VIEWS :: SalesOrderSummaryView, SalesOrderDetailView",
         "- VIEWS :: SalesOrderSummaryView, SalesOrderDetailView, SalesOrderV2ListView, SalesOrderV2DetailView")
       val display = replaceOne(views, "- DISPLAY :: sales-order-detail", "- DISPLAY :: sales-order-v2-detail")
       val withViews = replaceOne(display, "\n# VALUE\n", "\n" + fragment("view") + "# VALUE\n")
@@ -722,7 +725,8 @@ v2Action = "changeLineQuantity"
       val car = cozyBuildCar.value
       val dependencies = (Compile / dependencyClasspath).value.files.filter(_.isFile)
       Seq(s"-Dsalesorder.v2.car=${car.getAbsolutePath}",
-        s"-Dsalesorder.v2.dependencies=${dependencies.map(_.getAbsolutePath).mkString(java.io.File.pathSeparator)}")
+        s"-Dsalesorder.v2.dependencies=${dependencies.map(_.getAbsolutePath).mkString(java.io.File.pathSeparator)}") ++
+        sys.props.get("salesorder.v2.cncf.sha256").toSeq.map(value => s"-Dsalesorder.v2.cncf.sha256=$value")
     }
   )
 

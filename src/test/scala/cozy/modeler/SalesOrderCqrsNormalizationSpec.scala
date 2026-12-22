@@ -23,6 +23,42 @@ final class SalesOrderCqrsNormalizationSpec extends AnyWordSpec with Matchers wi
   )
 
   "SalesOrder CQRS normalization" should {
+    "select the committed-event writer only for a valid embedded request-key command" in {
+      Given("the existing command and an embedded version of the same model")
+      val source = Files.readString(_fixture)
+      val base = "# ENTITY\n\n## SimpleEntity\n\n### ATTRIBUTE\n\n| name | type | multiplicity |\n|------|------|--------------|\n| id | entityid | 1 |\n\n## SalesOrder\n\n### features\n\nextends = [\"SimpleEntity\"]"
+      val withbase = _replace_first(source, "# ENTITY\n\n## SalesOrder", base)
+      val embedded = _replace_first(withbase, "| id | entityid | 1 |\n| orderNumber | string | 1 |", "| orderNumber | string | 1 |")
+      val command = "## ChangeLineQuantity\n\n| name | type | multiplicity |\n|------|------|--------------|\n| orderId | entityid | 1 |\n| lineNo | int | 1 |\n| quantity | int | 1 |\n| observedRevision | long | 1 |"
+      def _with_key_(text: String, field: String): String = _replace_first(text, command, command + "\n" + field)
+      def _generated_(text: String): String = {
+        val model = _builder(text).build()
+        val realm = new ScalaGenerator(Environment.createJaJp(), model).generate(model.root).tree
+        def _contents_(node: TreeNode[Realm.Data]): Vector[String] =
+          node.getContent.collect { case data: Realm.StringData => data.string }.toVector ++
+            node.children.toVector.flatMap(_contents_)
+        _contents_(realm.backendRoot).mkString("\n")
+      }
+
+      When("the embedded model declares the required request key")
+      val generated = _generated_(_with_key_(embedded, "| requestKey | string | 1 |"))
+      Then("the normal command uses the typed writer and its supplied canonical arguments")
+      generated should include ("aggregate_update_observed_with_events_c")
+      generated should include ("ComponentMutationArguments.ObjectValue(Vector(")
+      generated should include ("salesorder.entity.aggregate.SalesOrder.createC")
+      generated should include ("salesorder.application.SalesOrderCommands.changeLineQuantity(current, value0.toInt, value1.toInt)")
+      And("the existing detached command retains its prior path")
+      val legacy = _generated_(source)
+      legacy should include ("aggregate_update_observed_snapshot_c")
+      legacy should not include "aggregate_update_observed_with_events_c"
+      And("malformed opt-ins do not silently fall back")
+      Vector(_with_key_(source, "| requestKey | string | 1 |"),
+        _with_key_(embedded, "| requestKey | int | 1 |"),
+        _with_key_(embedded, "| requestKey | string | ? |")).foreach { invalid =>
+        intercept[Exception](_builder(invalid).build())
+      }
+    }
+
     "admit an explicit bounded list declaration and reject malformed bindings" in {
       Given("a list declaration with one limit and a revision-bearing row shape")
       val source = Files.readString(_fixture)
