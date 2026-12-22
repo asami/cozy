@@ -26,7 +26,8 @@ private[modeler] object CqrsModelProjection {
     observedRevision: String,
     source: Location
   )
-  final case class Read(name: String, viewName: String, operation: Operation, source: Location)
+  final case class ReadBinding(implementation: String, targetId: String)
+  final case class Read(name: String, viewName: String, operation: Operation, binding: ReadBinding, source: Location)
   final case class Display(definition: LogicalUiProducer.Definition, source: Location)
   final case class Root(
     componentName: String,
@@ -113,12 +114,27 @@ private[modeler] object CqrsModelProjection {
             invalid("missing declaration", declaration.source, s"VIEW '$name' is not declared on '${entity.name}'")
           if (!view.queries.exists(_.name == declaration.name))
             invalid("missing normalization", declaration.source, s"QUERY '${declaration.name}' was not retained")
-          Read(declaration.name, name, _operation(model, builder, operations, entity, declaration, "query"), declaration.source)
+          val operation = _operation(model, builder, operations, entity, declaration, "query")
+          val binding = {
+            val implementation = declaration.requireProperty("implementation")
+            val target = declaration.requireProperty("target id")
+            if (!implementation.matches("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+"))
+              invalid("incompatible binding", declaration.source, s"invalid IMPLEMENTATION '$implementation'")
+            val fields = operation.input.fields.filter(_.name == target)
+            if (operation.input.fields.size != 1 || fields.size != 1 || !fields.head.typeName.equalsIgnoreCase("entityid") || fields.head.multiplicity != MOne)
+              invalid("incompatible binding", declaration.source, s"'$target' requires exactly one input field, a required entityid")
+            ReadBinding(implementation, target)
+          }
+          Read(declaration.name, name, operation, binding, declaration.source)
         }
         reads.foreach { read =>
           val conflicts = reads.filter(_.viewName == read.viewName)
           if (conflicts.size > 1)
             invalid("ambiguous declaration", read.source, s"VIEW '${read.viewName}' identifies ${conflicts.map(_.source).mkString(", ")}")
+          val operations = reads.filter(x => x.operation.serviceName == read.operation.serviceName &&
+            x.operation.definition.name == read.operation.definition.name)
+          if (operations.size > 1)
+            invalid("ambiguous binding", read.source, s"operation '${read.operation.serviceName}.${read.operation.definition.name}' identifies multiple reads")
         }
         val references = (commands.map(_.operation.serviceName) ++ reads.map(_.operation.serviceName)).distinct
         val components = declarations(model, "component").filter { component =>

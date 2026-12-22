@@ -341,7 +341,11 @@ private[modeler] final class ModelRuntimeDefinitionProjector(
             command.operation.serviceName == owner &&
               command.operation.definition.name == x.name).map(_.operation.input.fields.map { field =>
                 MComponent.OperationField(field.name, field.typeName, field.multiplicity.mark)
-              }).getOrElse(x.parameters.map(_operation_field)),
+              }).orElse(cqrsContracts.flatMap(_.reads).find(read =>
+                read.operation.serviceName == owner && read.operation.definition.name == x.name)
+                .map(_.operation.input.fields.map { field =>
+                  MComponent.OperationField(field.name, field.typeName, field.multiplicity.mark)
+                })).getOrElse(x.parameters.map(_operation_field)),
           resultFields = _operation_result_fields(x.outputType),
           serviceName = Some(owner)
         )

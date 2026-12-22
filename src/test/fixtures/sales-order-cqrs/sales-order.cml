@@ -49,11 +49,15 @@ salesorder
 
 - VIEW :: SalesOrderSummaryView
 - OPERATION :: SalesOrderService.readSummary
+- IMPLEMENTATION :: salesorder.application.SalesOrderReads.readSummary
+- TARGET ID :: orderId
 
 ##### readDetail
 
 - VIEW :: SalesOrderDetailView
 - OPERATION :: SalesOrderService.readDetail
+- IMPLEMENTATION :: salesorder.application.SalesOrderReads.readDetail
+- TARGET ID :: orderId
 
 # VALUE
 
@@ -109,6 +113,7 @@ OperationResult
 | id | entityid | 1 |
 | orderNumber | string | 1 |
 | total | long | 1 |
+| observedRevision | long | 1 |
 | lines | SalesOrderDetailLine | * |
 
 ## SalesOrderDetailLine

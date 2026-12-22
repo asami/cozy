@@ -259,8 +259,16 @@ private[modeler] final class ModelServiceOperationProjector(
       if (bindings.size > 1)
         CqrsModelSource.invalid("ambiguous binding", bindings.head._2.source,
           s"SERVICE operation '$servicename.$opname' is bound by multiple aggregate commands")
+      val reads = cqrsContracts.filter(root => entities.exists(_.name == root.entityName)).flatMap(root =>
+        root.reads.filter(read => read.operation.serviceName == servicename &&
+          read.operation.definition.name == opname).map(read => root -> read))
+      if (reads.size > 1 || (bindings.nonEmpty && reads.nonEmpty))
+        CqrsModelSource.invalid("ambiguous binding", reads.head._2.source,
+          s"SERVICE operation '$servicename.$opname' has multiple bindings")
       if (bindings.nonEmpty)
         _bound_command_operation(opname, desc, access, bindings.head._1, bindings.head._2, entities)
+      else if (reads.nonEmpty)
+        _bound_read_operation(opname, desc, access, reads.head._1, reads.head._2, entities)
       else opdef.map(_.kind) match {
         case Some(OperationModel.OperationKind.Query) =>
           val query = _defined_query_service_operation(opname, desc, implementation, entity, access)
@@ -272,6 +280,43 @@ private[modeler] final class ModelServiceOperationProjector(
             command
           else
             _with_structured_command_input(command, p, opdef)
+      }
+    }
+
+    private def _bound_read_operation(
+      opname: String,
+      desc: Description,
+      access: Option[MComponent.OperationAccess],
+      root: CqrsModelProjection.Root,
+      read: CqrsModelProjection.Read,
+      entities: Vector[MEntity]
+    ): MOperation = {
+      val candidates = entities.filter(_.name == root.entityName)
+      if (candidates.size != 1)
+        CqrsModelSource.invalid("incompatible binding", read.source,
+          s"ENTITY '${root.entityName}' must resolve to one component entity")
+      val entity = candidates.head
+      val binding = read.binding
+      val outputname = read.operation.output.name
+      val output = canonicalTypeBindings.flatMap(_.values.get(outputname)).orElse(_value_model_class(outputname))
+        .getOrElse(CqrsModelSource.invalid("missing normalization", read.source,
+          s"OUTPUT '$outputname' has no projected value"))
+      val projected = typeProjector.projectValue(output)
+      val outputclass = Vector(projected.packageName, projected.name).filter(_.nonEmpty).mkString(".")
+      val (wholeclass, _, _, _, _) = _entity_classes(entity)
+      val sourceentity = context.entity.classes.values.find { c =>
+        c.name == entity.name || _package_token(c.name) == _package_token(entity.name)
+      }
+      val load = if (sourceentity.exists(typeProjector.inheritsSimpleEntity))
+        "entity_load_snapshot" else "entity_load_detached"
+      val source = read.source.toString.replaceAll("[^A-Za-z0-9_./() -]", "_")
+      MOperation.queryBody(opname, List(MParameter(binding.targetId, MObjectRef.entityId)), MResult(projected), desc, access) {
+        blockFor(
+          s"snapshot <- $load[$wholeclass](action.`${binding.targetId}`)",
+          s"result <- exec_from((${binding.implementation}(snapshot.entity, snapshot.revision): org.goldenport.Consequence[$outputclass])) /* CML $source */"
+        )(
+          "OperationResponse.create(result.toRecord())"
+        )
       }
     }
 

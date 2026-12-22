@@ -1,7 +1,10 @@
 package cozy.modeler
 
 import java.nio.file.{Files, Paths}
+import org.goldenport.cli.Environment
 import org.goldenport.kaleidox.{Config => KaleidoxConfig, Model => KaleidoxModel}
+import org.goldenport.realm.Realm
+import org.goldenport.tree.TreeNode
 import org.scalacheck.{Gen, Prop, Test}
 import org.scalatest.{GivenWhenThen, LoneElement}
 import org.scalatest.matchers.should.Matchers
@@ -20,6 +23,28 @@ final class SalesOrderCqrsNormalizationSpec extends AnyWordSpec with Matchers wi
   )
 
   "SalesOrder CQRS normalization" should {
+    "retain query declaration provenance on the generated typed mapper call" in {
+      Given("the ordinary authored fixture and its projected read declarations")
+      val builder = Modeler.ModelBuilder(KaleidoxModel.load(_config, _fixture.toFile))
+      val model = builder.build()
+      val reads = builder.cqrsContracts.loneElement.reads
+
+      When("the ordinary Scala generator produces its in-memory source realm")
+      val realm = new ScalaGenerator(Environment.createJaJp(), model).generate(model.root).tree
+      def _contents_(node: TreeNode[Realm.Data]): Vector[String] =
+        node.getContent.collect { case data: Realm.StringData => data.string }.toVector ++
+          node.children.toVector.flatMap(_contents_)
+      val lines = _contents_(realm.backendRoot).flatMap(_.split("\n").toVector)
+
+      Then("each typed call and its CML location occur on the same compiler-diagnosed line")
+      reads.foreach { read =>
+        val calls = lines.filter(_.contains(read.binding.implementation + "(snapshot.entity, snapshot.revision)"))
+        calls.size shouldBe 1
+        calls.head should include (s"org.goldenport.Consequence[")
+        calls.head should include (s"/* CML ${read.source.toString.replaceAll("[^A-Za-z0-9_./() -]", "_")} */")
+      }
+    }
+
     "resolve the authored component and keep a single persistent root" in {
       Given("the standalone SalesOrder CML file")
       val model = KaleidoxModel.load(_config, _fixture.toFile)
@@ -78,8 +103,15 @@ final class SalesOrderCqrsNormalizationSpec extends AnyWordSpec with Matchers wi
         ("readDetail", "SalesOrderDetailView", Vector(Vector("EVENT", "salesOrderLineQuantityChanged")))
       )
       root.reads.map(_.operation.output.fields.map(_.name)) shouldBe Vector(
-        Vector("id", "orderNumber", "lineCount", "total"), Vector("id", "orderNumber", "total", "lines")
+        Vector("id", "orderNumber", "lineCount", "total"), Vector("id", "orderNumber", "total", "observedRevision", "lines")
       )
+      root.reads.map(x => (x.binding.implementation, x.binding.targetId)) shouldBe Vector(
+        ("salesorder.application.SalesOrderReads.readSummary", "orderId"),
+        ("salesorder.application.SalesOrderReads.readDetail", "orderId")
+      )
+      component.operationDefinitions.filter(x => Set("readSummary", "readDetail").contains(x.name))
+        .map(_.parameters.map(x => (x.name, x.datatype, x.multiplicity))) shouldBe
+        Vector.fill(2)(Vector(("orderId", "entityid", "1")))
       root.reads(1).operation.output.fields.last.typeName shouldBe "SalesOrderDetailLine"
       root.reads(1).operation.source.sectionPath shouldBe Vector("SERVICE", "SalesOrderService", "OPERATION", "readDetail")
       root.displays.map(display => (display.definition.screenId, display.definition.viewBindingId)) shouldBe Vector(
@@ -175,6 +207,13 @@ final class SalesOrderCqrsNormalizationSpec extends AnyWordSpec with Matchers wi
       val source = Files.readString(_fixture)
       val mutations = Vector(
         ("SalesOrderService.readSummary", "SalesOrderService.missingQuery", "ENTITY/SalesOrder/VIEW/QUERY/readSummary", "missingQuery"),
+        ("- IMPLEMENTATION :: salesorder.application.SalesOrderReads.readSummary\n", "", "ENTITY/SalesOrder/VIEW/QUERY/readSummary", "implementation"),
+        ("- IMPLEMENTATION :: salesorder.application.SalesOrderReads.readSummary\n- TARGET ID :: orderId\n", "", "ENTITY/SalesOrder/VIEW/QUERY/readSummary", "implementation"),
+        ("- TARGET ID :: orderId\n\n##### readDetail", "- TARGET ID :: missing\n\n##### readDetail", "ENTITY/SalesOrder/VIEW/QUERY/readSummary", "missing"),
+        ("## ReadSalesOrderSummary\n\n| name | type | multiplicity |\n|------|------|--------------|\n| orderId | entityid | 1 |", "## ReadSalesOrderSummary\n\n| name | type | multiplicity |\n|------|------|--------------|\n| orderId | entityid | 1 |\n| extra | string | 1 |", "ENTITY/SalesOrder/VIEW/QUERY/readSummary", "exactly one input field"),
+        ("- IMPLEMENTATION :: salesorder.application.SalesOrderReads.readSummary", "- IMPLEMENTATION :: invalid", "ENTITY/SalesOrder/VIEW/QUERY/readSummary", "IMPLEMENTATION"),
+        ("- IMPLEMENTATION :: salesorder.application.SalesOrderReads.readSummary", "- IMPLEMENTATION :: salesorder.application.SalesOrderReads.readSummary\n- IMPLEMENTATION :: salesorder.application.SalesOrderReads.readDetail", "ENTITY/SalesOrder/VIEW/QUERY/readSummary", "implementation"),
+        ("- OPERATION :: SalesOrderService.readDetail", "- OPERATION :: SalesOrderService.readSummary", "ENTITY/SalesOrder/VIEW/QUERY/readSummary", "multiple reads"),
         ("#### SalesOrderService\n\n# ENTITY", "# ENTITY", "ENTITY/SalesOrder", "COMPONENT owner"),
         ("### LOCAL KEY FIELD\n\nlineNo\n\n", "", "RELATIONSHIP/SalesOrder.lines", "local key field"),
         ("### LOCAL KEY FIELD\n\nlineNo", "### LOCAL KEY FIELD\n\nmissingLine", "RELATIONSHIP/SalesOrder.lines", "missingLine"),
@@ -209,6 +248,7 @@ final class SalesOrderCqrsNormalizationSpec extends AnyWordSpec with Matchers wi
         message should include (details)
       }
     }
+
 
     "reject a declared contract whose operation bindings are all absent" in {
       Given("the CQRS command input and query view declarations without operation bindings")
