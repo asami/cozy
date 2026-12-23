@@ -35,7 +35,8 @@ import scala.util.control.NonFatal
  *  version Aug.  8, 2026
  *  version Aug. 20, 2026
  *  version Sep. 28, 2026
- * @version Oct. 15, 2026
+ *  version Oct. 15, 2026
+ * @version Dec. 24, 2026
  * @author  ASAMI, Tomoharu
  */
 class Cozy(
@@ -128,6 +129,8 @@ class Cozy(
   }
 
   def executeDirect(args: Array[String]): Unit = {
+    if (modeler.CncfReleaseCandidate.isRequested(args.toList))
+      RAISE.invalidArgumentFault("CNCF_RELEASE_CANDIDATE_COMMAND: Use the dedicated Cozy CLI invocation.")
     if (!_execute_version(args) && !_execute_lint(args) && !_execute_car_review_provider(args) && !CozyDocumentConfirmationCommand.execute(args.toList) && !CozyDocumentDescriptionCommand.execute(args.toList) && !CozyDocumentLogicTreeCommand.execute(args.toList) && !CozyDocumentProject.execute(args.toList) && !CozyBok.execute(args.toList) && !CozyMedia.execute(args.toList) && !CozyVideo.execute(args.toList) && !_execute_generation_provenance_validate(args) && !_execute_modeler_scala(args) && !_execute_init(args) && !_execute_car_sbt_project(args) && !_execute_publish_car(args) && !_execute_publish_sar(args) && !_execute_subcomponent_release(args) && !_execute_publish_project(args) && !_execute_publish_video(args) && !_execute_distribute_samples(args) && !_execute_index_warehouse(args) && !_execute_sbt_bridge(args) && !_execute_package_archive(args))
       _to_repl_commandline(args) match {
         case Some(s) =>
@@ -314,7 +317,10 @@ class Cozy(
         false
     }
 
-  private def _execute_modeler_scala(args: Array[String]): Boolean =
+  private def _execute_modeler_scala(
+    args: Array[String],
+    candidate: Option[modeler.CncfReleaseCandidate.Invocation] = None
+  ): Boolean =
     _leading_command(args) match {
       case Some((command @ ("modeler-scala" | "modeler-scala-value"), rest)) =>
         val capabilityinvocation = modeler.CmlCapabilityProduction.invocation(rest).fold(
@@ -333,7 +339,7 @@ class Cozy(
             ))
           modeler.ModelGenerationTarget.requireLibrarySource(source)
         }
-        val validateddescriptor = generationtarget match {
+        val validateddescriptor = candidate.map(_.descriptor).orElse(generationtarget match {
           case modeler.ModelGenerationTarget.Cncf =>
             cozy.compatibility.CncfRuntimeDescriptorContract.requireValidInvocation(
               command +: normalized,
@@ -341,7 +347,7 @@ class Cozy(
             )
           case modeler.ModelGenerationTarget.Library =>
             None
-        }
+        })
         val catalog = validateddescriptor.
           map(modeler.PredefinedResultCatalog.fromValidatedDescriptor).
           getOrElse(modeler.PredefinedResultCatalog.empty)
@@ -361,10 +367,10 @@ class Cozy(
             failure => RAISE.invalidArgumentFault(modeler.CmlCapabilityProduction.diagnostic(failure)), _ => ())
           request -> sourceroot
         }
-        val sourceinput = _generation_source_input(
+        val sourceinput = candidate.map(_.sourceInput).orElse(_generation_source_input(
           normalized,
           validateddescriptor
-        )
+        ))
         if (capabilityoptions.nonEmpty && (validateddescriptor.isEmpty || sourceinput.isEmpty))
           RAISE.invalidArgumentFault("Malformed location=capability detail=Capability production requires an actual validated CNCF descriptor and selected source input.")
         val capabilityprepared = _with_component_identity(normalized) {
@@ -398,12 +404,12 @@ class Cozy(
             modeler.CmlCapabilityProduction.publish(_save_path(normalized).get, prepared).fold(
               failure => RAISE.invalidArgumentFault(modeler.CmlCapabilityProduction.diagnostic(failure)), _ => ())
           }
-          if (capabilityprepared.isEmpty || _has_generated_scala(_save_path(normalized).get))
-            _write_generation_provenance(
-              normalized,
-              validateddescriptor,
-              sourceinput
-            )
+          candidate match {
+            case Some(invocation) => modeler.GenerationProvenance.writeReleaseCandidate(invocation)
+            case None if capabilityprepared.isEmpty || _has_generated_scala(_save_path(normalized).get) =>
+              _write_generation_provenance(normalized, validateddescriptor, sourceinput)
+            case None => ()
+          }
         }
         true
       case _ =>
@@ -1024,10 +1030,24 @@ object Cozy {
   }
 
   private[cozy] def _execute_preflight_cli(preflight: CozyCliPreflight): Boolean =
-    preflight.jsonLintCommand.fold(false) {
+    if (modeler.CncfReleaseCandidate.isRequested(preflight.arguments))
+      _execute_release_candidate(modeler.CncfReleaseCandidate.requireInvocation(preflight.arguments))
+    else preflight.jsonLintCommand.fold(false) {
       case (label, args) =>
         _execute_json_lint(label, args)
     }
+
+  private def _execute_release_candidate(invocation: modeler.CncfReleaseCandidate.Invocation): Boolean = {
+    if (invocation.command == "modeler-scala-value") {
+      invocation.requireFreshOutput()
+      val args = (invocation.command :: invocation.generationArgs).toArray
+      build(args)._execute_modeler_scala(args, Some(invocation))
+    } else {
+      modeler.GenerationProvenance.requireValidReleaseCandidate(invocation)
+      println(s"Release candidate generation provenance valid: ${invocation.outputRoot.resolve(modeler.GenerationProvenance.METADATA_PATH)}")
+      true
+    }
+  }
 
   private def _execute_json_lint(label: String, args: List[String]): Boolean = {
     try {

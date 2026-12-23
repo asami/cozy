@@ -1,7 +1,7 @@
 package cozy.modeler
 
 import java.nio.charset.StandardCharsets
-import java.nio.file.{Files, Path}
+import java.nio.file.{Files, LinkOption, Path, StandardOpenOption}
 import scala.collection.JavaConverters._
 import scala.util.control.NonFatal
 import org.goldenport.RAISE
@@ -10,13 +10,15 @@ import play.api.libs.json.{JsArray, JsObject, JsValue, Json}
 /*
  * @since   Jul. 27, 2026
  *  version Jul. 28, 2026
- * @version Oct.  9, 2026
+ *  version Oct.  9, 2026
+ * @version Dec. 24, 2026
  * @author  ASAMI, Tomoharu
  */
 private[cozy] object GenerationProvenance {
   val SCHEMA_VERSION = "cozy.generation-provenance.v1"
   val AGGREGATE_SCHEMA_VERSION = "cozy.generation-provenance.v2"
   val METADATA_PATH = "target/cozy/generation-provenance.json"
+  private val _release_candidate = "releaseCandidate"
 
   final case class Inputs(
     cncfTargetVersion: String,
@@ -203,6 +205,44 @@ private[cozy] object GenerationProvenance {
     excludedoutputroots: Vector[Path]
   ): Manifest = {
     val root = outputroot.toAbsolutePath.normalize()
+    val manifest = _prepare_manifest(root, sourceinput, inputs, excludedoutputroots)
+    val path = root.resolve(METADATA_PATH)
+    Files.createDirectories(path.getParent)
+    Files.writeString(path, manifest.toJsonString, StandardCharsets.UTF_8)
+    manifest
+  }
+
+  def writeReleaseCandidate(candidate: CncfReleaseCandidate.Invocation): Unit = {
+    val root = candidate.outputRoot
+    val manifest = _prepare_manifest(root, candidate.sourceInput, candidate.inputs, Vector.empty)
+    val document = manifest.toJson + (_release_candidate -> candidate.evidence(manifest.artifacts))
+    val path = root.resolve(METADATA_PATH)
+    Files.createDirectories(path.getParent)
+    Files.writeString(path, Json.prettyPrint(document) + "\n", StandardCharsets.UTF_8,
+      StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+  }
+
+  def requireValidReleaseCandidate(candidate: CncfReleaseCandidate.Invocation): Unit = {
+    val root = candidate.outputRoot
+    val path = root.resolve(METADATA_PATH)
+    if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
+      RAISE.invalidArgumentFault(s"CNCF_RELEASE_CANDIDATE_PROVENANCE: Missing candidate provenance at $path.")
+    val document = Json.parse(Files.readString(path, StandardCharsets.UTF_8))
+    val stored = (document \ _release_candidate).asOpt[JsObject].getOrElse(
+      RAISE.invalidArgumentFault("CNCF_RELEASE_CANDIDATE_PROVENANCE: Expected a release candidate record."))
+    val manifest = _parse_manifest(document, path, allowcandidate = true).fold(_raise, identity)
+    _validate_v1_manifest(manifest, root, candidate.sourceInput.path, candidate.inputs, path, Vector.empty).
+      fold(_raise, identity)
+    if (stored != candidate.evidence(manifest.artifacts))
+      RAISE.invalidArgumentFault("CNCF_RELEASE_CANDIDATE_PROVENANCE: Candidate release version, descriptor, CML or generated Scala differs from the recorded inputs and output.")
+  }
+
+  private def _prepare_manifest(
+    root: Path,
+    sourceinput: SourceInput,
+    inputs: Inputs,
+    excludedoutputroots: Vector[Path]
+  ): Manifest = {
     val selected = captureSourceInput(sourceinput.path, sourceinput.identity).fold(_raise, identity)
     val normalizedinputs = _normalize_inputs(inputs).fold(_raise, identity)
     if (normalizedinputs.sourceIdentity != selected.identity)
@@ -224,12 +264,7 @@ private[cozy] object GenerationProvenance {
         "Generation provenance cannot describe an empty output.",
         "Complete Scala source generation before writing provenance."
       )))
-    val manifest = Manifest(normalizedinputs, artifacts)
-    val path = root.resolve(METADATA_PATH)
-    val directory = path.getParent
-    Files.createDirectories(directory)
-    Files.writeString(path, manifest.toJsonString, StandardCharsets.UTF_8)
-    manifest
+    Manifest(normalizedinputs, artifacts)
   }
 
   def validate(
@@ -516,10 +551,20 @@ private[cozy] object GenerationProvenance {
 
   private def _parse_manifest(
     json: JsValue,
-    path: Path
+    path: Path,
+    allowcandidate: Boolean = false
   ): Either[Vector[Diagnostic], Manifest] = {
     val schema = (json \ "schemaVersion").asOpt[String]
-    if (schema != Some(SCHEMA_VERSION))
+    if (!allowcandidate && (json \ _release_candidate).isDefined)
+      Left(Vector(_diagnostic(
+        DiagnosticCode.InputMismatch,
+        path.toString,
+        "ordinary generation provenance",
+        "CNCF release candidate",
+        "Release candidate provenance is limited to the dedicated candidate validator.",
+        "Use ordinary generation with a supported pair for CAR or release provenance."
+      )))
+    else if (schema != Some(SCHEMA_VERSION))
       Left(Vector(_diagnostic(
         DiagnosticCode.SchemaMismatch,
         path.toString,

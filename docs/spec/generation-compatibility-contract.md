@@ -689,3 +689,42 @@ gate; v3 does not add a second resolver. The original adapter's five ordered
 conditions and the original nine shared conditions, including real compiler,
 isolation, lifecycle and delivery qualification, continue independently of this
 supplier contract.
+
+## CNCF release qualification
+
+Use a fixed Cozy candidate classpath to run `cozy.Cozy` with either
+`modeler-scala-value` or `generation-provenance-validate`. Both commands use
+the same explicit candidate inputs:
+
+```text
+<command> <model-file> --cncf-release-candidate --save <output-root>
+  --cncf-version <planned-cncf-release>
+  --cozy-generator-version <running-cozy-version>
+  --cozy-release-version <planned-cozy-release>
+  --cncf-runtime-descriptor <candidate-runtime.yaml>
+  --generation-source-identity <project-relative-model-path>
+```
+
+Generation requires a new or empty output root. The executing Cozy version
+must match `--cozy-generator-version` and must be either the planned Cozy
+release or its `-SNAPSHOT`. The actual CNCF runtime descriptor must declare
+the expected schema, runtime, Scala binary version, and exact planned CNCF
+release coordinate. When supplied, `--simplemodeling-model-version` must
+match the executing Cozy build's Model dependency.
+
+The existing v1 provenance at `target/cozy/generation-provenance.json`
+retains the executing version in `generator.cozyVersion`. For qualification
+it includes a `releaseCandidate` object with schema version
+`cozy.cncf-release-candidate.v1`, `cozyReleaseVersion`,
+`cncfRuntimeDescriptorSha256`, `sourceSha256`, and `generatedScalaSha256`
+(a map from generated paths to content digests). Candidate validation
+compares the requested versions, descriptor bytes, CML source and complete
+generated Scala inventory against the retained record. Fixed classpath and
+descriptor origin are also verified by the owning build.
+
+Candidate results feed the private CNCF build and qualification. Ordinary
+generation compatibility evidence and CAR provenance admission remain
+separate. For backward compatibility with a published Cozy that lacks the
+candidate command, generate against its supported CNCF pair and compile and
+run that output on the new CNCF candidate, retaining the original generation
+provenance for that check.

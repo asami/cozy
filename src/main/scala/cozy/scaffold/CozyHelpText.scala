@@ -5,7 +5,8 @@ package cozy.scaffold
  *  version Aug. 29, 2026
  *  version Sep. 11, 2026
  *  version Sep. 29, 2026
- * @version Oct. 13, 2026
+ *  version Oct. 13, 2026
+ * @version Dec. 24, 2026
  * @author  ASAMI, Tomoharu
  */
 private[cozy] object CozyHelpText {
@@ -286,6 +287,7 @@ private[cozy] object CozyHelpText {
       |
       |  generation-provenance-validate <model-file> --save <generation-output-root> --cncf-version <version> --cozy-generator-version <version> --generation-source-identity <project-relative-path> [--simplemodeling-model-version <version>]
       |      Validate exact generation versions, selected source readability, and generated Scala paths in target/cozy/generation-provenance.json.
+      |      For CNCF release qualification, both modeler-scala-value and generation-provenance-validate accept --cncf-release-candidate with --cozy-release-version <planned-version> and --cncf-runtime-descriptor <file>. Use a fresh output for generation.
       |
       |  package-car --save <file> --main-jar <file> --name <name> --version <version> --project-dir <dir> [--component <component>] [--car-dir <dir>] [--entities <spec>] [--abi-manifest <file>]
       |      Build a CAR archive with abi-manifest.json and car-runtime-manifest.json from the required project.yaml CAR contract. Explicit --abi-manifest overrides src/main/car/abi-manifest.json; versioned src/main/car/<version>/abi-manifest.json files are lint baselines only.
