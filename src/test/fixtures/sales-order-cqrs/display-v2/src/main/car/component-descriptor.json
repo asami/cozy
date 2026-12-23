@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 3,
+  "component": {
+    "namespace": "org.example.fixture",
+    "id": "SalesOrderCqrs",
+    "version": "0.1.0-SNAPSHOT"
+  },
+  "extensions": {
+    "displayV2Abi": "2"
+  },
+  "entities": [
+    {
+      "entityName": "SalesOrder",
+      "collectionMajor": "major",
+      "collectionMinor": "minor",
+      "collectionName": "sales_order",
+      "concurrencyPolicy": "optimistic"
+    }
+  ]
+}

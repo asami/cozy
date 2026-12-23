@@ -41,7 +41,8 @@ private[modeler] object LogicalUiProducerValidation {
   private def _component(component: SourceComponent, path: String): Option[Diagnostic] =
     if (component == null) _error(ElementInvalid, path, "null source component")
     else _owner(component.owner, path + ".owner").orElse {
-      if (component.definitions == null) _error(ElementInvalid, path + ".definitions", "null definition vector")
+      if (component.v2 == null || component.v2.contains(null)) _error(ElementInvalid, path + ".v2", "invalid v2 selection option")
+      else if (component.definitions == null) _error(ElementInvalid, path + ".definitions", "null definition vector")
       else if (component.definitions.isEmpty)
         _error(DefinitionsMissing, path + ".definitions", "present component requires definitions")
       else _provenance(component.provenance, path + ".provenance").orElse {

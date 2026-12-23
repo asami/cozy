@@ -57,6 +57,15 @@ private[modeler] final class ModelServiceOperationProjector(
       serviceOperationDefinitions.map(_._2)
     def serviceOperationDefinitions: Vector[(String, OperationModel.NormalizedOperationDefinition)] =
       _service_operation_definitions
+    private[modeler] def normalizedServiceOperationDefinition(
+      serviceName: String,
+      operationName: String
+    ): Option[OperationModel.NormalizedOperationDefinition] =
+      for {
+        serviceclass <- service.classes.get(serviceName)
+        operation <- serviceclass.operations.operations.get(operationName)
+        normalized <- _normalized_service_operation(serviceName, operation)
+      } yield _merge_service_operation_metadata(normalized, serviceclass, operation)
     private[modeler] def valueInputFields(name: String): Option[Vector[OperationModel.FieldDefinition]] =
       _value_input_field_map.get(name)
     private[modeler] def definedServices(pkg: MPackage, entities: Vector[MEntity]): Vector[MService] =
@@ -244,7 +253,23 @@ private[modeler] final class ModelServiceOperationProjector(
           condition = a.condition
         )
       )
-      opdef.map(_.kind) match {
+      val bindings = cqrsContracts.filter(root => entities.exists(_.name == root.entityName)).flatMap(root => root.commands.filter(command =>
+        command.operation.serviceName == servicename &&
+          command.operation.definition.name == opname).map(command => root -> command))
+      if (bindings.size > 1)
+        CqrsModelSource.invalid("ambiguous binding", bindings.head._2.source,
+          s"SERVICE operation '$servicename.$opname' is bound by multiple aggregate commands")
+      val reads = cqrsContracts.filter(root => entities.exists(_.name == root.entityName)).flatMap(root =>
+        root.reads.filter(read => read.operation.serviceName == servicename &&
+          read.operation.definition.name == opname).map(read => root -> read))
+      if (reads.size > 1 || (bindings.nonEmpty && reads.nonEmpty))
+        CqrsModelSource.invalid("ambiguous binding", reads.head._2.source,
+          s"SERVICE operation '$servicename.$opname' has multiple bindings")
+      if (bindings.nonEmpty)
+        _bound_command_operation(opname, desc, access, bindings.head._1, bindings.head._2, entities)
+      else if (reads.nonEmpty)
+        _bound_read_operation(opname, desc, access, reads.head._1, reads.head._2, entities)
+      else opdef.map(_.kind) match {
         case Some(OperationModel.OperationKind.Query) =>
           val query = _defined_query_service_operation(opname, desc, implementation, entity, access)
           if (implementation.nonEmpty || p.parameters.nonEmpty) query
@@ -257,6 +282,168 @@ private[modeler] final class ModelServiceOperationProjector(
             _with_structured_command_input(command, p, opdef)
       }
     }
+
+    private def _bound_read_operation(
+      opname: String,
+      desc: Description,
+      access: Option[MComponent.OperationAccess],
+      root: CqrsModelProjection.Root,
+      read: CqrsModelProjection.Read,
+      entities: Vector[MEntity]
+    ): MOperation = {
+      val candidates = entities.filter(_.name == root.entityName)
+      if (candidates.size != 1)
+        CqrsModelSource.invalid("incompatible binding", read.source,
+          s"ENTITY '${root.entityName}' must resolve to one component entity")
+      val entity = candidates.head
+      val outputname = read.operation.output.name
+      val output = canonicalTypeBindings.flatMap(_.values.get(outputname)).orElse(_value_model_class(outputname))
+        .getOrElse(CqrsModelSource.invalid("missing normalization", read.source,
+          s"OUTPUT '$outputname' has no projected value"))
+      val projected = typeProjector.projectValue(output)
+      val outputclass = Vector(projected.packageName, projected.name).filter(_.nonEmpty).mkString(".")
+      val (wholeclass, _, _, _, _) = _entity_classes(entity)
+      val sourceentity = context.entity.classes.values.find { c =>
+        c.name == entity.name || _package_token(c.name) == _package_token(entity.name)
+      }
+      val source = read.source.toString.replaceAll("[^A-Za-z0-9_./() -]", "_")
+      read.binding match {
+        case binding: CqrsModelProjection.ByIdReadBinding =>
+          val load = if (sourceentity.exists(typeProjector.inheritsSimpleEntity))
+            "entity_load_snapshot" else "entity_load_detached"
+          MOperation.queryBody(opname, List(MParameter(binding.targetId, MObjectRef.entityId)), MResult(projected), desc, access) {
+            blockFor(
+              s"snapshot <- $load[$wholeclass](action.`${binding.targetId}`)",
+              s"result <- exec_from((${binding.implementation}(snapshot.entity, snapshot.revision): org.goldenport.Consequence[$outputclass])) /* CML $source */"
+            )("OperationResponse.create(result.toRecord())")
+          }
+        case binding: CqrsModelProjection.ListReadBinding =>
+          if (!sourceentity.exists(typeProjector.inheritsSimpleEntity))
+            CqrsModelSource.invalid("unsupported declaration", read.source,
+              "list snapshots require an embedded revision entity")
+          val list = binding.declaration
+          MOperation.queryBody(opname, List(MParameter(list.limitField, MDataType(org.goldenport.record.v2.XInt))), MResult(projected), desc, access) {
+            blockFor(
+              s"""limit <- exec_from(if (action.`${list.limitField}` > 0 && action.`${list.limitField}` <= ${list.maxRows}) org.goldenport.Consequence.success(action.`${list.limitField}`) else org.goldenport.Consequence.argumentInvalid("Invalid list limit"))""",
+              "query = org.goldenport.cncf.directive.Query.withControls(org.goldenport.cncf.directive.Query.fromRecord(org.goldenport.record.Record.empty), org.goldenport.record.Record.dataAuto(\"limit\" -> limit))",
+              s"found <- entity_search(org.goldenport.cncf.entity.EntityQuery[$wholeclass]($wholeclass.collectionId, query, org.goldenport.cncf.entity.EntitySearchScope.Store))",
+              "snapshots <- exec_from(if (found.data.size < limit) org.goldenport.cncf.entity.EntityQuerySnapshots.embeddedC(found) else org.goldenport.Consequence.argumentInvalid(\"List bound reached\"))",
+              s"""rows <- exec_from(snapshots.foldLeft(org.goldenport.Consequence.success(Vector.empty[io.circe.Json])) {
+                 |  (previous, snapshot) => previous.flatMap { accumulated =>
+                 |    (${binding.implementation}(snapshot.entity, snapshot.revision): org.goldenport.Consequence[$outputclass]).flatMap { value =>
+                 |      org.goldenport.record.io.RecordEncoder().jsonC(value.toRecord()).flatMap { encoded =>
+                 |        io.circe.parser.parse(encoded).fold(
+                 |          _ => org.goldenport.Consequence.argumentInvalid[io.circe.Json]("Invalid list row"),
+                 |          org.goldenport.Consequence.success)
+                 |      }.flatMap { row =>
+                 |        val matches = row.hcursor.get[String](${_scala_string_literal(list.identityField)}).toOption.contains(snapshot.entity.id.value) &&
+                 |          row.hcursor.get[Long]("revision").toOption.contains(snapshot.revision.value) && snapshot.revision.value > 0
+                 |        if (matches) org.goldenport.Consequence.success(accumulated :+ row)
+                 |        else org.goldenport.Consequence.argumentInvalid("List row snapshot mismatch")
+                 |      }
+                 |    }
+                 |  }
+                 |}) /* CML $source */""".stripMargin
+            )("org.goldenport.protocol.operation.OperationResponse.Json(io.circe.Json.fromValues(rows))")
+          }
+      }
+    }
+
+    private def _bound_command_operation(
+      opname: String,
+      desc: Description,
+      access: Option[MComponent.OperationAccess],
+      root: CqrsModelProjection.Root,
+      command: CqrsModelProjection.Command,
+      entities: Vector[MEntity]
+    ): MOperation = {
+      val candidates = entities.filter(_.name == root.entityName)
+      if (candidates.size != 1)
+        CqrsModelSource.invalid("incompatible binding", command.source,
+          s"AGGREGATE '${root.entityName}' must resolve to one component entity")
+      val entity = candidates.head
+      val input = command.operation.input
+      val attributes = input.fields.map { field =>
+        MAttribute(Designation.nameLabel(field.name, None), MAttributeType.create(field.typeName),
+          MMultiplicity(field.multiplicity), Nil, None)
+      }.toList
+      val value = MDomainValue(Description.name(input.name), MPackageRef(entity.packageName),
+        Nil, None, Nil, Nil, attributes, Nil)
+      val outputname = command.operation.output.name
+      val output = canonicalTypeBindings.flatMap(_.values.get(outputname)).orElse(_value_model_class(outputname))
+        .getOrElse(CqrsModelSource.invalid("missing normalization", command.source,
+          s"OUTPUT '$outputname' has no projected value"))
+      val target = command.targetId
+      val revision = command.observedRevision
+      val args = input.fields.filterNot(field => field.name == target || field.name == revision)
+        .map(field => s"action.`${field.name}`")
+      val implementation = command.implementation
+      val aggregateclass = Vector(entity.packageName, _aggregate_package(_aggregate_name(entity)),
+        StringUtils.makeTitle(entity.name)).filter(_.nonEmpty).mkString(".")
+      val aggregatename = _package_token(entity.name)
+      val keys = input.fields.filter(_.name == "requestKey")
+      val eventful = keys.nonEmpty
+      if (eventful) {
+        val sourceentity = context.entity.classes.values.find { c =>
+          c.name == entity.name || _package_token(c.name) == _package_token(entity.name)
+        }
+        if (keys.size != 1 || !keys.head.typeName.equalsIgnoreCase("string") ||
+            keys.head.multiplicity != org.goldenport.record.v2.MOne ||
+            target == "requestKey" || revision == "requestKey" || command.events.isEmpty ||
+            !sourceentity.exists(typeProjector.inheritsSimpleEntity))
+          CqrsModelSource.invalid("incompatible binding", command.source,
+            "requestKey requires one mandatory string, a declared event, and an embedded revision Aggregate")
+      }
+      val resultbindings = command.operation.output.fields.zipWithIndex.map { case (field, index) =>
+        s"resultfield$index <- exec_from(org.simplemodeling.model.value.ModelValueEncoder.encodeC(action.`${field.name}`))"
+      }
+      val result = command.operation.output.fields.zipWithIndex.map { case (field, index) =>
+        s"${_scala_string_literal(field.name)} -> resultfield$index"
+      }.mkString(", ")
+      val call = if (!eventful) {
+        s"_ <- exec_from(aggregate_update_observed_snapshot_c[$aggregateclass](${_scala_string_literal(aggregatename)}, action.`$target`, ${_scala_string_literal(command.name)}, revision)(current => $implementation(current${if (args.nonEmpty) ", " + args.mkString(", ") else ""})))"
+      } else {
+        val fields = input.fields.filterNot(field => Set(target, revision, "requestKey").contains(field.name))
+        val argumenttype = "org.goldenport.cncf.datastore.ComponentMutationArguments"
+        val parts = fields.zipWithIndex.map { case (field, index) =>
+          if (field.multiplicity != org.goldenport.record.v2.MOne)
+            CqrsModelSource.invalid("unsupported declaration", field.source,
+              s"event command argument '${field.name}' must be a required scalar")
+          val (constructor, pattern, expression, guard) = field.typeName.toLowerCase match {
+            case "string" => ("Text", s"value$index", s"value$index", None)
+            case "int" => ("Integer", s"value$index", s"value$index.toInt", Some(s"value$index >= Int.MinValue && value$index <= Int.MaxValue"))
+            case "long" => ("Integer", s"value$index", s"value$index", None)
+            case "boolean" => ("Bool", s"value$index", s"value$index", None)
+            case _ => CqrsModelSource.invalid("unsupported declaration", field.source,
+              s"unsupported event command argument '${field.name}': ${field.typeName}")
+          }
+          val encoded = s"${_scala_string_literal(field.name)} -> $argumenttype.$constructor(action.`${field.name}`)"
+          val matched = s"(${_scala_string_literal(field.name)}, $argumenttype.$constructor($pattern))"
+          (encoded, matched, expression, guard)
+        }
+        val encoded = parts.map(_._1).mkString(", ")
+        val matched = parts.map(_._2).mkString(", ")
+        val arguments = parts.map(_._3).mkString(", ")
+        val guards = parts.flatMap(_._4)
+        val guard = if (guards.isEmpty) "" else " if " + guards.mkString(" && ")
+        s"""_ <- exec_from(aggregate_update_observed_with_events_c[$aggregateclass](${_scala_string_literal(aggregatename)}, action.`$target`, ${_scala_string_literal(command.name)}, revision, action.`requestKey`, $argumenttype.ObjectValue(Vector($encoded)))($aggregateclass.createC) { (current, canonical) =>
+           |  canonical match {
+           |    case $argumenttype.ObjectValue(Vector($matched))$guard => $implementation(current${if (arguments.nonEmpty) ", " + arguments else ""})
+           |    case _ => org.goldenport.Consequence.argumentInvalid("Invalid canonical command arguments")
+           |  }
+           |})""".stripMargin
+      }
+      MOperation.commandBody(opname, List(MParameter("input", value)), MResult(typeProjector.projectValue(output)), desc, access) {
+        blockFor(
+          s"revision <- exec_from(org.simplemodeling.model.datatype.EntityRevision.createC(action.`$revision`))",
+          (resultbindings :+ call): _*
+        )(
+          s"OperationResponse.create(org.goldenport.record.Record.dataAuto($result))"
+        )
+      }
+    }
+
+    private def _value_model_class(name: String): Option[ValueClass] = context.value.classes.get(name)
 
     private def _selected_input_value(
       source: ServiceModel.ServiceClass.Operation,

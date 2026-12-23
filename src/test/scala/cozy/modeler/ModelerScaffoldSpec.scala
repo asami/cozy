@@ -88,7 +88,8 @@ class ModelerScaffoldSpec extends AnyWordSpec with Matchers with GivenWhenThen w
     assets: Vector[(String, String, String, String)] = _ai_assets,
     version: String = "0.1.0-dev.1",
     schema: String = "takumi.project-ai-bundle.v1",
-    extras: Vector[(String, String)] = Vector.empty
+    extras: Vector[(String, String)] = Vector.empty,
+    workflowversion: String = "0.1.1-SNAPSHOT"
   ): String = {
     val zero = "0" * 64
     val wrapper = assets.find(_._1 == _ai_wrapper).fold(zero)(entry => _ai_digest(entry._4.getBytes(StandardCharsets.UTF_8)))
@@ -101,7 +102,7 @@ class ModelerScaffoldSpec extends AnyWordSpec with Matchers with GivenWhenThen w
       "schemaVersion" -> Json.fromString(schema), "bundleId" -> Json.fromString("takumi-project-ai"),
       "bundleVersion" -> Json.fromString(version), "producer" -> Json.fromString("textus-toolchain-runner"),
       "compatibility" -> Json.obj("cozyConsumerContract" -> Json.fromString("p97-03-v1"),
-        "smWorkflowVersion" -> Json.fromString("0.1.1-SNAPSHOT")),
+        "smWorkflowVersion" -> Json.fromString(workflowversion)),
       "sources" -> Json.obj("smWorkflowSkillsSha256" -> Json.fromString(zero),
         "smWorkflowCarSha256" -> Json.fromString(zero), "textusRulesSha256" -> Json.fromString(zero),
         "textusRulesRevision" -> Json.fromString("0" * 40), "hostWrapperSha256" -> Json.fromString(wrapper)),
@@ -718,6 +719,50 @@ class ModelerScaffoldSpec extends AnyWordSpec with Matchers with GivenWhenThen w
         }
       }
 
+      "install a pinned bundle declaring sm-workflow 0.1.1 in either layout" in {
+        Given("a valid Toolchain bundle pinned to formal sm-workflow 0.1.1")
+        _with_model_work { work =>
+          val archive = work.resolve("formal.zip")
+          val digest = _ai_archive(archive, workflowversion = "0.1.1")
+          val layouts = Vector("car", "car-sar")
+
+          When("each layout is initialized with the pinned bundle")
+          val roots = layouts.map { layout =>
+            val root = work.resolve(layout)
+            _initialize_ai(root, Vector("--kind", layout) ++ _ai_options(archive, digest))
+            root
+          }
+
+          Then("both layouts contain the declared assets and a receipt for the archive")
+          roots.foreach { root =>
+            _ai_assets.foreach { case (name, _, _, content) =>
+              Files.readString(root.resolve(name)) shouldBe content
+            }
+            Files.isExecutable(root.resolve(_ai_wrapper)) shouldBe true
+            Files.readString(root.resolve(".cozy/ai-bundle.json")) should include (digest)
+          }
+        }
+      }
+
+      "reject unrecognized workflow versions before writing scaffold files" in {
+        Given("valid pinned archives declaring a nearby release or a differently spelled version")
+        _with_model_work { work =>
+          val versions = Vector("0.1.2", "0.1.1 ")
+          versions.zipWithIndex.foreach { case (version, index) =>
+            val archive = work.resolve(s"unsupported-$index.zip")
+            val digest = _ai_archive(archive, workflowversion = version)
+            val root = work.resolve(s"project-$index")
+
+            When("component initialization selects the archive by its matching digest")
+            val failure = intercept[Exception] { _initialize_ai(root, _ai_options(archive, digest)) }
+
+            Then("the version is rejected and the destination stays absent")
+            failure.getMessage should include ("Incompatible release")
+            Files.exists(root) shouldBe false
+          }
+        }
+      }
+
       "reads an explicit config selector only when requested and lets a complete CLI pair take precedence" in {
         Given("a valid config-relative archive, invalid selectors, and an application using external AI settings")
         _with_model_work { work =>
@@ -773,6 +818,9 @@ class ModelerScaffoldSpec extends AnyWordSpec with Matchers with GivenWhenThen w
             }
           val tampered = work.resolve("tampered.zip")
           val tampereddigest = _ai_archive(tampered, extras = Vector("project/rules/RULE.md" -> "different bytes"))
+          val tamperedformal = work.resolve("tampered-formal.zip")
+          val tamperedformaldigest = _ai_archive(tamperedformal,
+            extras = Vector("project/rules/RULE.md" -> "different bytes"), workflowversion = "0.1.1")
           val incompatible = work.resolve("incompatible.zip")
           val incompatibledigest = _ai_archive(incompatible, version = "future-release")
           val wrongschema = work.resolve("wrong-schema.zip")
@@ -785,7 +833,7 @@ class ModelerScaffoldSpec extends AnyWordSpec with Matchers with GivenWhenThen w
           val archives = variants.zipWithIndex.map { case (assets, index) =>
             val archive = work.resolve(s"invalid-$index.zip")
             archive -> _ai_archive(archive, assets)
-          } ++ Vector(tampered -> tampereddigest, incompatible -> incompatibledigest,
+          } ++ Vector(tampered -> tampereddigest, tamperedformal -> tamperedformaldigest, incompatible -> incompatibledigest,
             wrongschema -> wrongschemadigest, extraneous -> extraneousdigest)
 
           When("each bundle is selected with its actual archive digest")

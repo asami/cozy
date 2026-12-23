@@ -54,7 +54,7 @@ lazy val sbtCozyVersion = "0.1.18"
 
 lazy val scaffoldScalaVersion = "3.3.8"
 
-lazy val scaffoldCozyVersion = "0.3.5"
+lazy val scaffoldCozyVersion = "0.3.5.1"
 
 lazy val scaffoldInitialVersion = "0.0.1"
 
@@ -541,6 +541,197 @@ lazy val nestedValueCodecFixture = (project in file("src/test/fixtures/nested-va
 
 root / Test / testOnly := (root / Test / testOnly)
   .dependsOn(nestedValueCodecFixture / Test / test).evaluated
+
+// This consumer is intentionally separate from the Scala 2 producer. Its only
+// model input is the checked-in SalesOrder fixture, regenerated from scratch.
+lazy val salesOrderCqrsFixture = (project in file("src/test/fixtures/sales-order-cqrs"))
+  .enablePlugins(org.goldenport.cozy.CozyPlugin)
+  .settings(
+    name := "sales-order-cqrs-fixture",
+    version := "0.1.0-SNAPSHOT",
+    scalaVersion := scaffoldScalaVersion,
+    cozyManifestMetadata ++= org.goldenport.cozy.CozyProjectIdentityContract
+      .requireAdmitted(cozyProjectMetadata.value, scalaBinaryVersion.value).manifestMetadata,
+    publish / skip := true,
+    cozyWireStandardPublishTasks := false,
+    cozyDelegateProjectDir := Some((root / baseDirectory).value),
+    resolvers := (root / resolvers).value,
+    libraryDependencies ++= Seq(
+      "org.goldenport" %% "goldenport-cncf" % cncfVersion,
+      "io.circe" %% "circe-generic" % "0.14.3",
+      "io.circe" %% "circe-parser" % "0.14.3",
+      "org.scalatest" %% "scalatest" % "3.2.19" % Test
+    ),
+    Compile / sourceGenerators := Seq(Def.task {
+      val output = (Compile / sourceManaged).value / "sales-order-cqrs"
+      val input = baseDirectory.value / "sales-order.cml"
+      val metadata = target.value / "cozy"
+      val log = streams.value.log
+      val identity = org.goldenport.cozy.CozyProjectIdentityContract
+        .requireAdmitted(cozyProjectMetadata.value, scalaBinaryVersion.value)
+      val namespace = identity.canonicalNamespace.getOrElse(sys.error("SalesOrder fixture identity has no canonical namespace"))
+      val componentid = identity.canonicalLocalId.getOrElse(sys.error("SalesOrder fixture identity has no canonical local ID"))
+      IO.delete(output)
+      IO.delete(metadata)
+      IO.createDirectory(output)
+      (root / Compile / runner).value.run(
+        "cozy.Cozy", (root / Compile / fullClasspath).value.files,
+        Seq("modeler-scala", input.getAbsolutePath, "--save", output.getAbsolutePath,
+          "--component-namespace", namespace, "--component-id", componentid), log
+      ).get
+      val sources = (output ** "*.scala").get
+      if (sources.isEmpty) sys.error("SalesOrder CML generation produced no Scala sources")
+      val linesources = sources.filter { source =>
+        val path = source.getAbsolutePath.replace('\\', '/')
+        path.contains("/salesorder/entity/") && path.endsWith("/SalesOrderItem.scala")
+      }
+      if (linesources.nonEmpty) sys.error(s"Owned lines unexpectedly generated entity sources: $linesources")
+      val generatedmetadata = output / "target" / "cozy"
+      if (!(generatedmetadata / "model-metadata.json").isFile)
+        sys.error("SalesOrder CML generation produced no model metadata")
+      IO.copyDirectory(generatedmetadata, metadata)
+      log.info(s"SalesOrder input: $input; Scala $scaffoldScalaVersion; CNCF $cncfVersion")
+      sources.sortBy(_.getAbsolutePath).foreach(source => log.info(s"SalesOrder generated source: $source"))
+      sources
+    }.taskValue),
+    // The plugin's default resource generator invokes cozyGenerate. Project the
+    // sidecar from our one generator instead of starting a second route.
+    Compile / resourceGenerators := Seq(Def.task {
+      val _ = (Compile / managedSources).value
+      val source = target.value / "cozy" / "statemachine-workflow-abi.json"
+      val destination = (Compile / resourceManaged).value / "META-INF" / "cozy" / source.getName
+      if (!source.isFile) sys.error("SalesOrder generation produced no runtime ABI sidecar")
+      IO.copyFile(source, destination)
+      Seq(destination)
+    }.taskValue),
+    Test / fork := true,
+    Test / javaOptions ++= {
+      val car = cozyBuildCar.value
+      val dependencies = (Compile / dependencyClasspath).value.files.filter(_.isFile)
+      streams.value.log.info(s"SalesOrder CAR: $car")
+      Seq(s"-Dsalesorder.fixture.car=${car.getAbsolutePath}",
+        s"-Dsalesorder.fixture.dependencies=${dependencies.map(_.getAbsolutePath).mkString(java.io.File.pathSeparator)}")
+    }
+  )
+
+// The v2 fixture derives its opt-in embedded model from the same authored SalesOrder input.
+lazy val salesOrderDisplayV2Fixture = (project in file("src/test/fixtures/sales-order-cqrs/display-v2"))
+  .enablePlugins(org.goldenport.cozy.CozyPlugin)
+  .settings(
+    name := "sales-order-display-v2-fixture",
+    version := "0.1.0-SNAPSHOT",
+    scalaVersion := scaffoldScalaVersion,
+    cozyManifestMetadata ++= org.goldenport.cozy.CozyProjectIdentityContract
+      .requireAdmitted(cozyProjectMetadata.value, scalaBinaryVersion.value).manifestMetadata + ("displayV2Abi" -> "2"),
+    publish / skip := true,
+    cozyWireStandardPublishTasks := false,
+    cozyDelegateProjectDir := Some((root / baseDirectory).value),
+    resolvers := (root / resolvers).value,
+    libraryDependencies ++= Seq(
+      "org.goldenport" %% "goldenport-cncf" % "0.5.8-SNAPSHOT",
+      "io.circe" %% "circe-generic" % "0.14.3",
+      "io.circe" %% "circe-parser" % "0.14.3",
+      "org.scalatest" %% "scalatest" % "3.2.19" % Test
+    ),
+    Compile / unmanagedSources ++= {
+      val shared = baseDirectory.value.getParentFile / "src" / "main" / "scala" / "salesorder" / "application"
+      Seq(shared / "SalesOrderCommands.scala", shared / "SalesOrderReads.scala")
+    },
+    Compile / sourceGenerators := Seq(Def.task {
+      val base = baseDirectory.value
+      val original = IO.read(base.getParentFile / "sales-order.cml")
+      def replaceOne(source: String, before: String, after: String): String = {
+        val at = source.indexOf(before)
+        if (at < 0 || source.indexOf(before, at + before.length) >= 0)
+          sys.error(s"SalesOrder v2 variant expected exactly one declaration: $before")
+        source.substring(0, at) + after + source.substring(at + before.length)
+      }
+      def fragment(name: String): String = IO.read(base / (name + ".cml.inc")) + "\n"
+      val baseEntity = "# ENTITY\n\n## SimpleEntity\n\n### ATTRIBUTE\n\n| name | type | multiplicity |\n|------|------|--------------|\n| id | entityid | 1 |\n\n## SalesOrder\n\n### features\n\nextends = [\"SimpleEntity\"]"
+      val embedded = replaceOne(original, "# ENTITY\n\n## SalesOrder", baseEntity)
+      val entityAttributes = baseEntity + "\n\n### ATTRIBUTE\n\n| name | type | multiplicity |\n|------|------|--------------|\n"
+      val noDuplicateId = replaceOne(embedded, entityAttributes + "| id | entityid | 1 |\n| orderNumber | string | 1 |", entityAttributes + "| orderNumber | string | 1 |")
+      val commandInput = "## ChangeLineQuantity\n\n| name | type | multiplicity |\n|------|------|--------------|\n| orderId | entityid | 1 |\n| lineNo | int | 1 |\n| quantity | int | 1 |\n| observedRevision | long | 1 |"
+      val eventInput = replaceOne(noDuplicateId, commandInput,
+        commandInput + "\n| requestKey | string | 1 |")
+      val views = replaceOne(eventInput, "- VIEWS :: SalesOrderSummaryView, SalesOrderDetailView",
+        "- VIEWS :: SalesOrderSummaryView, SalesOrderDetailView, SalesOrderV2ListView, SalesOrderV2DetailView")
+      val display = replaceOne(views, "- DISPLAY :: sales-order-detail", "- DISPLAY :: sales-order-v2-detail")
+      val withViews = replaceOne(display, "\n# VALUE\n", "\n" + fragment("view") + "# VALUE\n")
+      val withValues = replaceOne(withViews, "\n# RELATIONSHIP\n", "\n" + fragment("values") + "# RELATIONSHIP\n")
+      val withQueries = replaceOne(withValues, "\n# SERVICE\n", "\n" + fragment("queries") + "# SERVICE\n")
+      val withOperations = replaceOne(withQueries, "\n# EVENT\n", "\n" + fragment("operations") + "# EVENT\n")
+      val logical = """# LOGICAL-UI
+component = "SalesOrderCqrs"
+producerId = "cozy-sales-order"
+sourceId = "sales-order-cqrs-v2-embedded"
+sourceRevision = "1"
+v2Factory = "salesorder.display.Bindings.create"
+v2BindingId = "orders"
+v2ResourceType = "SalesOrder"
+v2ListView = "SalesOrderV2ListView"
+v2DetailView = "SalesOrderV2DetailView"
+v2ListFields = ["SalesOrderV2Summary.id", "SalesOrderV2Summary.revision", "SalesOrderV2Summary.orderNumber", "SalesOrderV2Summary.total"]
+v2DetailFields = ["SalesOrderV2Detail.id", "SalesOrderV2Detail.revision", "SalesOrderV2Detail.orderNumber", "SalesOrderV2Detail.total", "SalesOrderV2Detail.lines"]
+v2GroupField = "lines"
+v2GroupFields = ["SalesOrderV2Line.lineNo", "SalesOrderV2Line.quantity"]
+v2LineKey = "lineNo"
+v2ListAmount = "total"
+v2DetailAmount = "total"
+v2Quantity = "quantity"
+v2Currency = "JPY"
+v2Unit = "EA"
+v2Locale = "ja-JP"
+v2Action = "changeLineQuantity"
+
+""" + fragment("display")
+      val index = withOperations.indexOf("# LOGICAL-UI\n")
+      if (index < 0 || withOperations.indexOf("# LOGICAL-UI\n", index + 1) >= 0)
+        sys.error("SalesOrder v2 variant expected exactly one Logical UI declaration")
+      val input = target.value / "sales-order-v2-derived.cml"
+      IO.write(input, withOperations.substring(0, index) + logical)
+      val output = (Compile / sourceManaged).value / "sales-order-v2"
+      val metadata = target.value / "cozy"
+      val identity = org.goldenport.cozy.CozyProjectIdentityContract
+        .requireAdmitted(cozyProjectMetadata.value, scalaBinaryVersion.value)
+      IO.delete(output)
+      IO.delete(metadata)
+      IO.createDirectory(output)
+      (root / Compile / runner).value.run("cozy.Cozy", (root / Compile / fullClasspath).value.files,
+        Seq("modeler-scala", input.getAbsolutePath, "--save", output.getAbsolutePath,
+          "--component-namespace", identity.canonicalNamespace.getOrElse(sys.error("missing namespace")),
+          "--component-id", identity.canonicalLocalId.getOrElse(sys.error("missing component id"))), streams.value.log).get
+      IO.copyDirectory(output / "target" / "cozy", metadata)
+      val sources = (output ** "*.scala").get
+      if (sources.isEmpty) sys.error("SalesOrder v2 model generated no sources")
+      sources
+    }.taskValue),
+    Compile / resourceGenerators := Seq(Def.task {
+      val _ = (Compile / managedSources).value
+      val output = (Compile / sourceManaged).value / "sales-order-v2"
+      val spi = output / "target" / "scala-3.3.8" / "resource_managed" / "main" / "META-INF" / "services" /
+        "org.goldenport.cncf.display.DisplayV2Provider"
+      val sidecar = target.value / "cozy" / "statemachine-workflow-abi.json"
+      if (!spi.isFile || !sidecar.isFile) sys.error("SalesOrder v2 generation omitted SPI or ABI metadata")
+      val destination = (Compile / resourceManaged).value
+      val service = destination / "META-INF" / "services" / spi.getName
+      val abi = destination / "META-INF" / "cozy" / sidecar.getName
+      IO.copyFile(spi, service)
+      IO.copyFile(sidecar, abi)
+      Seq(service, abi)
+    }.taskValue),
+    Test / fork := true,
+    Test / javaOptions ++= {
+      val car = cozyBuildCar.value
+      val dependencies = (Compile / dependencyClasspath).value.files.filter(_.isFile)
+      Seq(s"-Dsalesorder.v2.car=${car.getAbsolutePath}",
+        s"-Dsalesorder.v2.dependencies=${dependencies.map(_.getAbsolutePath).mkString(java.io.File.pathSeparator)}") ++
+        sys.props.get("salesorder.v2.cncf.sha256").toSeq.map(value => s"-Dsalesorder.v2.cncf.sha256=$value")
+    }
+  )
+
+root / Test / test := (root / Test / test)
+  .dependsOn(salesOrderCqrsFixture / Test / test, salesOrderDisplayV2Fixture / Test / test).value
 
 Compile / scalafix / unmanagedSources := (Compile / unmanagedSources).value
 Compile / scalafix / managedSources := Nil

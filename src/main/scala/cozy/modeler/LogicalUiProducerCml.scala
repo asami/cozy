@@ -52,16 +52,61 @@ private[modeler] object LogicalUiProducerCml {
 
   private def _root(model: KaleidoxModel, root: LogicalSection, path: String): Either[Diagnostic, SourceComponent] =
     for {
-      input <- _input(root, path, Set("component", "producerId", "sourceId", "sourceRevision"))
+      input <- _input(root, path, Set("component", "producerId", "sourceId", "sourceRevision") ++ _v2_keys)
       name <- _string(input, "component", path, ComponentInvalid)
       owner <- _owner(model, name, path + ".prologue.component")
       producer <- _string(input, "producerId", path)
       source <- _string(input, "sourceId", path)
       revision <- _string(input, "sourceRevision", path)
+      v2 <- _v2(input, path)
       definitions <- _sequence(input.children.zipWithIndex) { case (child, index) =>
         _definition(child, s"$path.sections[$index]")
       }
-    } yield SourceComponent(owner, CozyLogicalUiRuntime.SourceProvenance(producer, source, revision), definitions)
+    } yield SourceComponent(owner, CozyLogicalUiRuntime.SourceProvenance(producer, source, revision), definitions, v2)
+
+  private val _v2_keys = Set("v2Factory", "v2BindingId", "v2ResourceType", "v2ListView", "v2DetailView",
+    "v2ListFields", "v2DetailFields", "v2GroupField", "v2GroupFields", "v2LineKey", "v2ListAmount",
+    "v2DetailAmount", "v2Quantity", "v2Currency", "v2Unit", "v2Locale", "v2Action")
+
+  private def _v2(input: SectionInput, path: String): Either[Diagnostic, Option[LogicalUiV2Contract.Selection]] = {
+    if (!input.properties.keys.exists(_v2_keys)) Right(None)
+    else {
+      def _fields_(key: String): Either[Diagnostic, Vector[LogicalUiV2Contract.FieldRef]] =
+        input.properties.get(key) match {
+          case Some(value) if value.valueType() == ConfigValueType.LIST =>
+            _sequence(value.asInstanceOf[ConfigList].asScala.toVector) { member =>
+              if (member.valueType() != ConfigValueType.STRING) _cml(path + ".prologue." + key, "expected string field references")
+              else member.unwrapped().asInstanceOf[String].split("\\.", -1).toVector match {
+                case Vector(shape, field) if shape.matches("[A-Za-z_][A-Za-z0-9_]*") && field.matches("[A-Za-z_][A-Za-z0-9_]*") =>
+                  Right(LogicalUiV2Contract.FieldRef(shape, field))
+                case _ => _cml(path + ".prologue." + key, "expected Shape.field")
+              }
+            }
+          case _ => _cml(path + ".prologue." + key, "required string array")
+        }
+      for {
+        factory <- _string(input, "v2Factory", path)
+        binding <- _string(input, "v2BindingId", path)
+        resource <- _string(input, "v2ResourceType", path)
+        list <- _string(input, "v2ListView", path)
+        detail <- _string(input, "v2DetailView", path)
+        listfields <- _fields_("v2ListFields")
+        detailfields <- _fields_("v2DetailFields")
+        group <- _string(input, "v2GroupField", path)
+        groupfields <- _fields_("v2GroupFields")
+        key <- _string(input, "v2LineKey", path)
+        listamount <- _string(input, "v2ListAmount", path)
+        detailamount <- _string(input, "v2DetailAmount", path)
+        quantity <- _string(input, "v2Quantity", path)
+        currency <- _string(input, "v2Currency", path)
+        unit <- _string(input, "v2Unit", path)
+        locale <- _string(input, "v2Locale", path)
+        action <- if (input.properties.contains("v2Action")) _string(input, "v2Action", path).map(Some(_)) else Right(None)
+      } yield Some(LogicalUiV2Contract.Selection(factory, binding, resource, list, detail, listfields, detailfields,
+        group, groupfields, key, listamount, detailamount, quantity, currency, unit, locale, action,
+        CqrsModelSource.Location(Vector("LOGICAL-UI", path, "v2"), None)))
+    }
+  }
 
   private def _owner(model: KaleidoxModel, name: String, path: String): Either[Diagnostic, ComponentOwner] = {
     val divisions = model.divisions.collect { case division: KaleidoxModel.ComponentDivision => division }

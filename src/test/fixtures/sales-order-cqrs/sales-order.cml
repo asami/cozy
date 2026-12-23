@@ -1,0 +1,318 @@
+# COMPONENT
+
+## SalesOrderCqrs
+
+### PACKAGE
+
+salesorder
+
+### SERVICE
+
+#### SalesOrderService
+
+# ENTITY
+
+## SalesOrder
+
+### ATTRIBUTE
+
+| name | type | multiplicity |
+|------|------|--------------|
+| id | entityid | 1 |
+| orderNumber | string | 1 |
+| customerReference | string | ? |
+| lines | SalesOrderItem | * |
+| total | long | 1 |
+
+### AGGREGATE
+
+#### COMMAND
+
+##### changeLineQuantity
+
+- OPERATION :: SalesOrderService.changeLineQuantity
+- INPUT :: ChangeLineQuantity
+- EVENT :: salesOrderLineQuantityChanged
+- IMPLEMENTATION :: salesorder.application.SalesOrderCommands.changeLineQuantity
+- TARGET ID :: orderId
+- OBSERVED REVISION :: observedRevision
+
+### VIEW
+
+- VIEWS :: SalesOrderSummaryView, SalesOrderDetailView
+- EVENTS :: salesOrderLineQuantityChanged
+- DISPLAY :: sales-order-detail
+
+#### QUERY
+
+##### readSummary
+
+- VIEW :: SalesOrderSummaryView
+- OPERATION :: SalesOrderService.readSummary
+- IMPLEMENTATION :: salesorder.application.SalesOrderReads.readSummary
+- TARGET ID :: orderId
+
+##### readDetail
+
+- VIEW :: SalesOrderDetailView
+- OPERATION :: SalesOrderService.readDetail
+- IMPLEMENTATION :: salesorder.application.SalesOrderReads.readDetail
+- TARGET ID :: orderId
+
+# VALUE
+
+## SalesOrderItem
+
+### ATTRIBUTE
+
+| name | type | multiplicity |
+|------|------|--------------|
+| lineNo | int | 1 |
+| sku | string | 1 |
+| unitPrice | long | 1 |
+| quantity | int | 1 |
+| subtotal | long | 1 |
+
+## ChangeLineQuantityResult
+
+### EXTENDS
+
+OperationResult
+
+### ATTRIBUTE
+
+| name | type | multiplicity |
+|------|------|--------------|
+| orderId | entityid | 1 |
+
+## SalesOrderSummary
+
+### EXTENDS
+
+OperationResult
+
+### ATTRIBUTE
+
+| name | type | multiplicity |
+|------|------|--------------|
+| id | entityid | 1 |
+| orderNumber | string | 1 |
+| lineCount | int | 1 |
+| total | long | 1 |
+
+## SalesOrderListRow
+
+### EXTENDS
+
+OperationResult
+
+### ATTRIBUTE
+
+| name | type | multiplicity |
+|------|------|--------------|
+| id | string | 1 |
+| orderNumber | string | 1 |
+| lineCount | int | 1 |
+| total | long | 1 |
+| revision | long | 1 |
+
+## SalesOrderDetail
+
+### EXTENDS
+
+OperationResult
+
+### ATTRIBUTE
+
+| name | type | multiplicity |
+|------|------|--------------|
+| id | entityid | 1 |
+| orderNumber | string | 1 |
+| total | long | 1 |
+| observedRevision | long | 1 |
+| lines | SalesOrderDetailLine | * |
+
+## SalesOrderDetailLine
+
+### ATTRIBUTE
+
+| name | type | multiplicity |
+|------|------|--------------|
+| lineNo | int | 1 |
+| sku | string | 1 |
+| unitPrice | long | 1 |
+| quantity | int | 1 |
+| subtotal | long | 1 |
+
+# RELATIONSHIP
+
+## SalesOrder.lines
+
+### KIND
+
+composition
+
+### SOURCE
+
+SalesOrder
+
+### TARGET
+
+SalesOrderItem
+
+### STORAGE
+
+embedded-value-object
+
+### VALUE FIELD
+
+lines
+
+### LOCAL KEY FIELD
+
+lineNo
+
+### MULTIPLICITY
+
+*
+
+### LIFECYCLE
+
+dependent
+
+# COMMAND
+
+## ChangeLineQuantity
+
+| name | type | multiplicity |
+|------|------|--------------|
+| orderId | entityid | 1 |
+| lineNo | int | 1 |
+| quantity | int | 1 |
+| observedRevision | long | 1 |
+
+# QUERY
+
+## ReadSalesOrderSummary
+
+| name | type | multiplicity |
+|------|------|--------------|
+| orderId | entityid | 1 |
+
+## ReadSalesOrderDetail
+
+| name | type | multiplicity |
+|------|------|--------------|
+| orderId | entityid | 1 |
+
+# SERVICE
+
+## SalesOrderService
+
+### OPERATION
+
+#### changeLineQuantity
+
+##### ENTITY
+
+SalesOrder
+
+##### TYPE
+
+COMMAND
+
+##### INPUT
+
+###### TYPE
+
+ChangeLineQuantity
+
+##### OUTPUT
+
+###### TYPE
+
+ChangeLineQuantityResult
+
+#### readSummary
+
+##### ENTITY
+
+SalesOrder
+
+##### TYPE
+
+QUERY
+
+##### INPUT
+
+###### TYPE
+
+ReadSalesOrderSummary
+
+##### OUTPUT
+
+###### TYPE
+
+SalesOrderSummary
+
+#### readDetail
+
+##### ENTITY
+
+SalesOrder
+
+##### TYPE
+
+QUERY
+
+##### INPUT
+
+###### TYPE
+
+ReadSalesOrderDetail
+
+##### OUTPUT
+
+###### TYPE
+
+SalesOrderDetail
+
+# EVENT
+
+## salesOrderLineQuantityChanged
+
+- CATEGORY :: ActionEvent
+- KIND :: updated
+
+# LOGICAL-UI
+component = "SalesOrderCqrs"
+producerId = "cozy-sales-order"
+sourceId = "sales-order-cqrs"
+sourceRevision = "1"
+
+## DETAIL
+screenId = "sales-order-detail"
+definitionRevision = "1"
+viewBindingId = "SalesOrderDetailView"
+title = "Sales order"
+
+### SECTIONS
+
+#### SECTION
+id = "order"
+
+##### FIELDS
+
+###### FIELD
+id = "order-number"
+label = "Order number"
+role = "title"
+bindingId = "orderNumber"
+allowedKinds = ["text"]
+
+###### FIELD
+id = "total"
+label = "Total"
+role = "content"
+bindingId = "total"
+allowedKinds = ["number"]
