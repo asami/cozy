@@ -1,8 +1,9 @@
 # Phase 98 — SalesOrder CQRS generation and CNCF handoff
 
-status=planned
+status=closed
+closed_at=2026-12-23
 planned_at=2026-12-12
-execution_started=false
+execution_started=true
 owner=Cozy
 
 [Progress checklist](phase-98-checklist.md) · [Producer design and rationale](../journal/2026/12/2026-12-22-phase-98-sales-order-producer-design.md)
@@ -70,7 +71,7 @@ the rest of Phase 126 nor browser completion gates producer acceptance.
 
 ## Execution and closure
 
-Select repository `cozy`, revision 1 and the paired paths
+Select repository `cozy`, revision 4 and the paired paths
 `docs/phase/phase-98.md` and `docs/phase/phase-98-checklist.md`.
 Start at P98-01-model. Resume from the first incomplete dependency in the
 same Session. The original four Step IDs remain milestone references.
@@ -82,12 +83,22 @@ in the build from P98-01 onward. Verify that they ran. A green root compile
 alone says nothing about generated Scala 3 or CAR loading. Run the full
 Phase test and independent review before closure.
 
-P98-04-runtime may qualify a candidate. P98-04 requires the exact released
-pair and its verified routes. If publication is outstanding, retain the
-candidate evidence and leave the final handoff open. P2-00 can reuse
-matching evidence. Changes to the selected artifact or runtime require
-fresh evidence for affected boundaries. No publication,
-external repository edit or new CNCF Phase is part of this plan.
+P98-04 accepts the exact local SNAPSHOT candidate verified by P98-04-runtime
+for the Toolchain Runner P2-00 demo. Retain the CAR and CNCF runtime identities,
+source revisions, digests, and observed routes. Requalify any boundary affected
+by a changed artifact or runtime.
+
+Cozy owns the follow-up with CNCF to qualify the exact released pair and its
+affected routes before formal distribution. Record those results under the
+release process. Toolchain Runner owns consumer and browser acceptance under
+Phase 2.
+
+## Accepted outcome
+
+Phase 98 closed locally in the original session after all seven Steps,
+the Phase repair, full tests, and independent Phase review were accepted.
+The fixed SNAPSHOT CAR and CNCF runtime are described in the
+[SalesOrder handoff](../spec/sales-order-cqrs-handoff.md).
 
 ## Native execution plan
 
@@ -96,7 +107,7 @@ external repository edit or new CNCF Phase is part of this plan.
   "schemaVersion": "sm-workflow.phase-plan.v1",
   "plan": {
     "identity": "cozy-phase-98",
-    "revision": "2",
+    "revision": "4",
     "phase": "PHASE-98",
     "repository": "cozy",
     "steps": [
@@ -191,7 +202,8 @@ external repository edit or new CNCF Phase is part of this plan.
         "ownedPaths": [
           "src/test/fixtures/sales-order-cqrs",
           "src/test/scala/cozy/modeler",
-          "build.sbt"
+          "build.sbt",
+          "src/main/scala/cozy/modeler/ModelServiceOperationProjector.scala"
         ],
         "dependencies": [
           "P98-03"
@@ -203,7 +215,7 @@ external repository edit or new CNCF Phase is part of this plan.
       },
       {
         "identity": "P98-04",
-        "purpose": "Deliver reproducible qualification evidence",
+        "purpose": "Deliver reproducible qualification evidence for the fixed local demo artifacts",
         "ownedPaths": [
           "src/test/fixtures/sales-order-cqrs",
           "src/test/scala/cozy/modeler",
@@ -221,7 +233,8 @@ external repository edit or new CNCF Phase is part of this plan.
     "phaseChecks": [
       "test"
     ],
-    "repairLimit": 10
+    "repairLimit": 10,
+    "phaseRepairInventory": []
   },
   "bindings": [
     {

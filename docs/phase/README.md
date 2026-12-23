@@ -1,8 +1,8 @@
 # docs/phase
 
-## SalesOrder CQRS generation and CNCF handoff — planned — 2026-12-12
+## SalesOrder CQRS generation and CNCF handoff — closed — 2026-12-23
 
-[Phase 98](phase-98.md) / [checklist](phase-98-checklist.md) qualifies the shared SalesOrder reference for CNCF Phase 126 and Toolchain Runner Phase 2 through a named Aggregate command, two semantic Views and typed Display. [Producer design](../journal/2026/12/2026-12-22-phase-98-sales-order-producer-design.md) guides seven Steps across four milestones. The independent Item Catalog demo and existing priorities are unchanged. Execution has not started.
+[Phase 98](phase-98.md) / [checklist](phase-98-checklist.md) qualifies the shared SalesOrder reference for CNCF Phase 126 and Toolchain Runner Phase 2 through a named Aggregate command, two semantic Views and typed Display. [Producer design](../journal/2026/12/2026-12-22-phase-98-sales-order-producer-design.md) guides seven Steps across four milestones. The accepted fixed SNAPSHOT and its consumer instructions are in the [SalesOrder handoff](../spec/sales-order-cqrs-handoff.md). Cozy and CNCF own formal released-pair qualification as follow-up work.
 
 ## Textus component initialization — planned — 2026-12-14
 
