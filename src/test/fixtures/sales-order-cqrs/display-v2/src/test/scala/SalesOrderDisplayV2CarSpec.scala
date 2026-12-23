@@ -76,6 +76,7 @@ final class SalesOrderDisplayV2CarSpec extends AnyWordSpec with Matchers with Gi
           val stored = _stored(database, id)
           def _events_() = SalesOrderEventFixture.history(subsystem, component, domain, id, caller).TAKE.events
           val events = _events_()
+          val durableevents = _durable_events(database)
           When(s"the $label overflow is requested once")
           val change = Request.of(component = componentid.name, service = "SalesOrderService", operation = "changeLineQuantity",
             properties = List(Property("orderId", id, None), Property("lineNo", targetline, None), Property("quantity", 2, None),
@@ -89,6 +90,7 @@ final class SalesOrderDisplayV2CarSpec extends AnyWordSpec with Matchers with Gi
           _detail_() shouldBe initial
           _stored(database, id) shouldBe stored
           _events_() shouldBe events
+          _durable_events(database) shouldBe durableevents
         } finally created.shutdown()
       }
     }
@@ -232,6 +234,8 @@ final class SalesOrderDisplayV2CarSpec extends AnyWordSpec with Matchers with Gi
         }
         def _events_() = SalesOrderEventFixture.history(subsystem, component, domain, id, caller).TAKE.events
         val eventbaseline = _events_()
+        val durablebaseline = _durable_events(database)
+        durablebaseline shouldBe empty
         info(s"Event baseline after creation: $eventbaseline")
         eventbaseline shouldBe empty
 
@@ -256,6 +260,9 @@ final class SalesOrderDisplayV2CarSpec extends AnyWordSpec with Matchers with Gi
         storedafter._3 should not be storedbefore._3
         _views_(4100L, after, 3, 3600L)
         val eventafter = _events_()
+        val durableafter = _durable_events(database)
+        durableafter.size shouldBe durablebaseline.size + 1
+        durableafter.head._2 shouldBe "salesOrderLineQuantityChanged"
         info(s"Events after one command: $eventafter; new records: ${eventafter.drop(eventbaseline.size)}")
         eventafter.size shouldBe 1
         eventafter.head.attributes.get("component.root.id") shouldBe Some(id.value)
@@ -265,6 +272,7 @@ final class SalesOrderDisplayV2CarSpec extends AnyWordSpec with Matchers with Gi
         subsystem.executeOperationResponseInContext(change, caller).TAKE
         _observe_("4100", "3") shouldBe after
         _events_() shouldBe eventafter
+        _durable_events(database) shouldBe durableafter
         _stored(database, id) shouldBe storedafter
         val conflicting = Request.of(component = componentid.name, service = "SalesOrderService", operation = "changeLineQuantity",
           properties = List(Property("orderId", id, None), Property("lineNo", 1, None), Property("quantity", 4, None),
@@ -273,9 +281,11 @@ final class SalesOrderDisplayV2CarSpec extends AnyWordSpec with Matchers with Gi
         subsystem.executeOperationResponseInContext(conflicting, caller).toOption shouldBe None
         _stored(database, id) shouldBe storedafter
         _events_() shouldBe eventafter
+        _durable_events(database) shouldBe durableafter
         _observe_("4100", "3") shouldBe after
         _stored(database, id) shouldBe storedafter
         _events_() shouldBe eventafter
+        _durable_events(database) shouldBe durableafter
         And("a different change using the old revision is rejected without changing either read")
         val stale = Request.of(component = componentid.name, service = "SalesOrderService", operation = "changeLineQuantity",
           properties = List(Property("orderId", id, None), Property("lineNo", 1, None), Property("quantity", 4, None),
@@ -304,6 +314,7 @@ final class SalesOrderDisplayV2CarSpec extends AnyWordSpec with Matchers with Gi
         _observe_("4100", "3") shouldBe after
         _stored(database, id) shouldBe storedafter
         _events_() shouldBe eventafter
+        _durable_events(database) shouldBe durableafter
         And("invalid quantities, a missing line and a missing root leave the observed state unchanged")
         val missingid = EntityId.restore("major", "minor", salesorder.entity.SalesOrder.collectionId, Instant.EPOCH, "missing").TAKE
         def _missing_rows_(): Long =
@@ -344,6 +355,7 @@ final class SalesOrderDisplayV2CarSpec extends AnyWordSpec with Matchers with Gi
             _observe_("4100", "3") shouldBe after
             _stored(database, id) shouldBe storedafter
             _events_() shouldBe eventafter
+            _durable_events(database) shouldBe durableafter
             _missing_rows_() shouldBe 0L
             SalesOrderEventFixture.history(subsystem, component, domain, missingid, caller).TAKE.events shouldBe empty
         }
@@ -360,6 +372,7 @@ final class SalesOrderDisplayV2CarSpec extends AnyWordSpec with Matchers with Gi
         _observe_("4100", "3") shouldBe after
         _stored(database, id) shouldBe storedafter
         _events_() shouldBe eventafter
+        _durable_events(database) shouldBe durableafter
         And("callers without authority receive no protected result")
         Vector(ExecutionContext.create(), _caller("bob", componentid, granted = false)).foreach { denied =>
           Vector(listrequest, detailrequest).foreach { request =>
@@ -371,6 +384,7 @@ final class SalesOrderDisplayV2CarSpec extends AnyWordSpec with Matchers with Gi
             }
           }
         }
+        _durable_events(database) shouldBe durableafter
         And("the event store contains one new named domain event")
         val finalevents = _events_()
         val eventname = "salesOrderLineQuantityChanged"
@@ -379,12 +393,25 @@ final class SalesOrderDisplayV2CarSpec extends AnyWordSpec with Matchers with Gi
         val namedbaseline = eventbaseline.filter(_.name == eventname)
         val namedfinal = finalevents.filter(_.name == eventname)
         val namednew = newevents.filter(_.name == eventname)
-        info(s"Named event count before=${namedbaseline.size}, after=${namedfinal.size}; new named records=$namednew; unexpected new event names=${newevents.filterNot(_.name == eventname).map(_.name)}")
+        info(s"Named event count before=${namedbaseline.size}, after=${namedfinal.size}; new named records=$namednew")
         namedfinal.size shouldBe namedbaseline.size + 1
         namednew.size shouldBe 1
       } finally created.shutdown()
     }
   }
+
+  private def _durable_events(database: java.nio.file.Path): Vector[(String, String, String, String, String, Long)] =
+    Using.resource(DriverManager.getConnection(s"jdbc:sqlite:file:$database?mode=ro")) { connection =>
+      Using.resource(connection.prepareStatement(
+        "SELECT id, event_history_name, event_history_namespace, event_history_key, event_json, event_history_sequence FROM events ORDER BY id")) { statement =>
+        Using.resource(statement.executeQuery()) { rows =>
+          val result = Vector.newBuilder[(String, String, String, String, String, Long)]
+          while (rows.next())
+            result += ((rows.getString(1), rows.getString(2), rows.getString(3), rows.getString(4), rows.getString(5), rows.getLong(6)))
+          result.result()
+        }
+      }
+    }
 
   private def _stored(database: java.nio.file.Path, id: EntityId): (Long, Long, String) =
     Using.resource(DriverManager.getConnection(s"jdbc:sqlite:file:$database?mode=ro")) { connection =>

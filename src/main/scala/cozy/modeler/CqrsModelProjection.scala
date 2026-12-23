@@ -43,6 +43,8 @@ private[modeler] object CqrsModelProjection {
     source: Location
   )
 
+  private val _qualified_implementation = "[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+"
+
   def contracts(
     model: KaleidoxModel,
     builder: Modeler.ModelBuilder,
@@ -53,6 +55,10 @@ private[modeler] object CqrsModelProjection {
       val commands = _leaves(entity, "aggregate", "command")
       val queries = _leaves(entity, "view", "query")
       (commands ++ queries).exists(_.properties.exists(_._1 == "operation")) ||
+        commands.exists(_.properties.exists { case (key, value) =>
+          key == "target id" || key == "observed revision" ||
+            (key == "implementation" && value.matches(_qualified_implementation))
+        }) ||
         (commands.exists(_.properties.exists(_._1 == "input")) &&
           queries.exists(_.properties.exists(_._1 == "view")))
     }
@@ -66,9 +72,7 @@ private[modeler] object CqrsModelProjection {
         val aggregate = schema.aggregate.getOrElse(
           invalid("missing normalization", entity.source, "AGGREGATE metadata was not retained")
         )
-        val view = schema.view.getOrElse(
-          invalid("missing normalization", entity.source, "VIEW metadata was not retained")
-        )
+        val view = schema.view
         val commanddeclarations = _leaves(entity, "aggregate", "command")
         val querydeclarations = _leaves(entity, "view", "query")
         val commands = commanddeclarations.map { declaration =>
@@ -84,7 +88,7 @@ private[modeler] object CqrsModelProjection {
           val implementation = declaration.requireProperty("implementation")
           val target = declaration.requireProperty("target id")
           val revision = declaration.requireProperty("observed revision")
-          if (!implementation.matches("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+"))
+          if (!implementation.matches(_qualified_implementation))
             invalid("incompatible binding", declaration.source, s"invalid IMPLEMENTATION '$implementation'")
           def _required_field_(name: String, typename: String): Unit = {
             val fields = operation.input.fields.filter(_.name == name)
@@ -111,15 +115,18 @@ private[modeler] object CqrsModelProjection {
         }
         val reads = querydeclarations.map { declaration =>
           requireOne(declaration, declaration.name, querydeclarations.filter(_.name == declaration.name))
+          val normalizedview = view.getOrElse(
+            invalid("missing normalization", declaration.source, "VIEW metadata was not retained")
+          )
           val name = declaration.requireProperty("view")
-          if (!view.viewNames.contains(name))
+          if (!normalizedview.viewNames.contains(name))
             invalid("missing declaration", declaration.source, s"VIEW '$name' is not declared on '${entity.name}'")
-          if (!view.queries.exists(_.name == declaration.name))
+          if (!normalizedview.queries.exists(_.name == declaration.name))
             invalid("missing normalization", declaration.source, s"QUERY '${declaration.name}' was not retained")
           val operation = _operation(model, builder, operations, entity, declaration, "query")
           val binding = {
             val implementation = declaration.requireProperty("implementation")
-            if (!implementation.matches("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+"))
+            if (!implementation.matches(_qualified_implementation))
               invalid("incompatible binding", declaration.source, s"invalid IMPLEMENTATION '$implementation'")
             CqrsListQuery.resolve(declaration, operation.input.fields, operation.output.fields) match {
               case Some(list) => ListReadBinding(implementation, list)
@@ -154,7 +161,14 @@ private[modeler] object CqrsModelProjection {
         }
         val fields = entity.fields
         val ownedvalues = _owned_values(model, builder, entity, fields)
-        val events = _events(model, requireOne(entity, "VIEW", entity.childrenNamed("view")), view.sourceEvents)
+        val viewdeclarations = entity.childrenNamed("view")
+        val events = if (viewdeclarations.isEmpty) Vector.empty else {
+          val declaration = requireOne(entity, "VIEW", viewdeclarations)
+          val normalizedview = view.getOrElse(
+            invalid("missing normalization", declaration.source, "VIEW metadata was not retained")
+          )
+          _events(model, declaration, normalizedview.sourceEvents)
+        }
         _validate_field_types(model, fields ++ ownedvalues.flatMap(_.value.fields) ++
           commands.flatMap(x => x.operation.input.fields ++ x.operation.output.fields) ++
           reads.flatMap(x => x.operation.input.fields ++ x.operation.output.fields))
@@ -299,64 +313,67 @@ private[modeler] object CqrsModelProjection {
     )
     roots.map { root =>
       val entity = declarations(model, "entity").find(_.name == root.entityName).get
-      val view = requireOne(entity, "VIEW", entity.childrenNamed("view"))
-      if (!view.properties.exists(_._1 == "display") &&
-          components.exists(component => component.owner.componentName == root.componentName && component.v2.nonEmpty))
-        invalid("missing declaration", view.source, "v2 requires an explicitly selected DISPLAY")
-      val displays = if (!view.properties.exists(_._1 == "display")) Vector.empty else {
-        val name = view.requireProperty("display")
-        val candidates = components.filter(_.owner.componentName == root.componentName)
-          .flatMap(_.definitions).filter(_.screenId == name)
-        val definition = candidates match {
-          case Vector(value) => value
-          case Vector() => invalid("missing declaration", view.source, s"DISPLAY '$name' is not declared")
-          case _ => invalid("ambiguous declaration", view.source, s"DISPLAY '$name' identifies multiple displays")
-        }
-        components.filter(_.owner.componentName == root.componentName).foreach { component =>
-          component.v2.foreach { selection =>
-            val screens = LogicalUiV2Contract.selectScreens(component, selection, definition.screenId)
-            val resolved = LogicalUiV2Contract.resolve(model, root, selection)
-            val listfields = screens.list.itemFields
-            val detailfields = screens.detail.sections.flatMap(_.fields)
-            def _selected_(fields: Vector[LogicalUiProducer.Field], shape: ValueShape,
-              selected: Vector[LogicalUiV2Contract.FieldRef], amount: String): Unit = {
-              if (fields.exists(field => !selected.contains(LogicalUiV2Contract.FieldRef(shape.name, field.value.bindingId))) ||
-                  fields.count(_.value.bindingId == amount) != 1)
-                invalid("incompatible binding", selection.source, s"v2 presentation fields must select declared '${shape.name}' fields and one amount")
-              fields.foreach { field =>
-                val declaration = shape.fields.find(_.name == field.value.bindingId).get
-                val kind = declaration.typeName.toLowerCase(java.util.Locale.ROOT) match {
-                  case "string" => Some(LogicalUiProducer.StaticValueKind.Text)
-                  case "integer" | "decimal" => Some(LogicalUiProducer.StaticValueKind.Number)
-                  case _ => None
-                }
-                if (!kind.exists(k => field.value.allowedKinds == Vector(k)))
-                  invalid("incompatible binding", selection.source, s"presentation field '${field.id}' has incompatible kind or cardinality for '${shape.name}.${declaration.name}'")
-              }
-            }
-            _selected_(listfields, resolved.list.operation.output, selection.listFields, selection.listAmount)
-            _selected_(detailfields, resolved.detail.operation.output, selection.detailFields, selection.detailAmount)
+      val viewdeclarations = entity.childrenNamed("view")
+      if (viewdeclarations.isEmpty) root else {
+        val view = requireOne(entity, "VIEW", viewdeclarations)
+        if (!view.properties.exists(_._1 == "display") &&
+            components.exists(component => component.owner.componentName == root.componentName && component.v2.nonEmpty))
+          invalid("missing declaration", view.source, "v2 requires an explicitly selected DISPLAY")
+        val displays = if (!view.properties.exists(_._1 == "display")) Vector.empty else {
+          val name = view.requireProperty("display")
+          val candidates = components.filter(_.owner.componentName == root.componentName)
+            .flatMap(_.definitions).filter(_.screenId == name)
+          val definition = candidates match {
+            case Vector(value) => value
+            case Vector() => invalid("missing declaration", view.source, s"DISPLAY '$name' is not declared")
+            case _ => invalid("ambiguous declaration", view.source, s"DISPLAY '$name' identifies multiple displays")
           }
+          components.filter(_.owner.componentName == root.componentName).foreach { component =>
+            component.v2.foreach { selection =>
+              val screens = LogicalUiV2Contract.selectScreens(component, selection, definition.screenId)
+              val resolved = LogicalUiV2Contract.resolve(model, root, selection)
+              val listfields = screens.list.itemFields
+              val detailfields = screens.detail.sections.flatMap(_.fields)
+              def _selected_(fields: Vector[LogicalUiProducer.Field], shape: ValueShape,
+                selected: Vector[LogicalUiV2Contract.FieldRef], amount: String): Unit = {
+                if (fields.exists(field => !selected.contains(LogicalUiV2Contract.FieldRef(shape.name, field.value.bindingId))) ||
+                    fields.count(_.value.bindingId == amount) != 1)
+                  invalid("incompatible binding", selection.source, s"v2 presentation fields must select declared '${shape.name}' fields and one amount")
+                fields.foreach { field =>
+                  val declaration = shape.fields.find(_.name == field.value.bindingId).get
+                  val kind = declaration.typeName.toLowerCase(java.util.Locale.ROOT) match {
+                    case "string" => Some(LogicalUiProducer.StaticValueKind.Text)
+                    case "integer" | "decimal" => Some(LogicalUiProducer.StaticValueKind.Number)
+                    case _ => None
+                  }
+                  if (!kind.exists(k => field.value.allowedKinds == Vector(k)))
+                    invalid("incompatible binding", selection.source, s"presentation field '${field.id}' has incompatible kind or cardinality for '${shape.name}.${declaration.name}'")
+                }
+              }
+              _selected_(listfields, resolved.list.operation.output, selection.listFields, selection.listAmount)
+              _selected_(detailfields, resolved.detail.operation.output, selection.detailFields, selection.detailAmount)
+            }
+          }
+          val source = Location(Vector("LOGICAL-UI", definition.screenId), None)
+          val reads = root.reads.filter(_.viewName == definition.viewBindingId)
+          val read = reads match {
+            case Vector(value) => value
+            case Vector() => invalid("missing declaration", source, s"VIEW '${definition.viewBindingId}' is not declared")
+            case _ => invalid("ambiguous declaration", source, s"VIEW '${definition.viewBindingId}' identifies multiple reads")
+          }
+          val fields = definition.screen match {
+            case screen: LogicalUiProducer.ListScreen => screen.itemFields
+            case screen: LogicalUiProducer.DetailScreen => screen.sections.flatMap(_.fields)
+          }
+          fields.foreach { field =>
+            val binding = field.value.bindingId
+            if (!read.operation.output.fields.exists(_.name == binding))
+              invalid("missing declaration", source, s"field '${field.id}' refers to '$binding' absent from '${read.operation.output.name}'")
+          }
+          Vector(Display(definition, source))
         }
-        val source = Location(Vector("LOGICAL-UI", definition.screenId), None)
-        val reads = root.reads.filter(_.viewName == definition.viewBindingId)
-        val read = reads match {
-          case Vector(value) => value
-          case Vector() => invalid("missing declaration", source, s"VIEW '${definition.viewBindingId}' is not declared")
-          case _ => invalid("ambiguous declaration", source, s"VIEW '${definition.viewBindingId}' identifies multiple reads")
-        }
-        val fields = definition.screen match {
-          case screen: LogicalUiProducer.ListScreen => screen.itemFields
-          case screen: LogicalUiProducer.DetailScreen => screen.sections.flatMap(_.fields)
-        }
-        fields.foreach { field =>
-          val binding = field.value.bindingId
-          if (!read.operation.output.fields.exists(_.name == binding))
-            invalid("missing declaration", source, s"field '${field.id}' refers to '$binding' absent from '${read.operation.output.name}'")
-        }
-        Vector(Display(definition, source))
+        root.copy(displays = displays)
       }
-      root.copy(displays = displays)
     }
   }
 }

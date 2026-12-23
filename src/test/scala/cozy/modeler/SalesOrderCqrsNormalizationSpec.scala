@@ -44,6 +44,33 @@ final class SalesOrderCqrsNormalizationSpec extends AnyWordSpec with Matchers wi
       val generated = _generated_(_with_key_(embedded, "| requestKey | string | 1 |"))
       Then("the normal command uses the typed writer and its supplied canonical arguments")
       generated should include ("aggregate_update_observed_with_events_c")
+      And("the same declared command generates without View or Display metadata")
+      val commandonly = _with_key_(embedded, "| requestKey | string | 1 |")
+        .replaceAll("(?s)### VIEW\\n.*?(?=# VALUE)", "")
+        .replaceAll("(?s)# LOGICAL-UI.*", "")
+      val commandgenerated = _generated_(commandonly)
+      commandgenerated should include ("aggregate_update_observed_with_events_c")
+      commandgenerated should include ("salesorder.application.SalesOrderCommands.changeLineQuantity(current, value0.toInt, value1.toInt)")
+      And("each remaining typed command marker requires the rest of its binding")
+      val markers = Vector(
+        "- OPERATION :: SalesOrderService.changeLineQuantity\n",
+        "- IMPLEMENTATION :: salesorder.application.SalesOrderCommands.changeLineQuantity\n",
+        "- TARGET ID :: orderId\n",
+        "- OBSERVED REVISION :: observedRevision\n"
+      )
+      markers.zipWithIndex.foreach { case (remaining, index) =>
+        val partial = markers.filterNot(_ == remaining).foldLeft(commandonly) { (text, marker) =>
+          _replace_first(text, marker, "")
+        }
+        val error = intercept[Exception](_generated_(partial))
+        error.getMessage should include ("ENTITY/SalesOrder/AGGREGATE/COMMAND/changeLineQuantity")
+        val missing = if (index == 0) "implementation" else "operation"
+        error.getMessage should include (s"requires '$missing'")
+      }
+      And("an independent conventional Display remains generatable without an aggregate View")
+      val conventional = _with_key_(embedded, "| requestKey | string | 1 |")
+        .replaceAll("(?s)### VIEW\\n.*?(?=# VALUE)", "")
+      _generated_(conventional) should include ("aggregate_update_observed_with_events_c")
       generated should include ("ComponentMutationArguments.ObjectValue(Vector(")
       generated should include ("salesorder.entity.aggregate.SalesOrder.createC")
       generated should include ("salesorder.application.SalesOrderCommands.changeLineQuantity(current, value0.toInt, value1.toInt)")
