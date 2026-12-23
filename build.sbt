@@ -44,7 +44,7 @@ organization := "org.simplemodeling"
 
 name := "cozy"
 
-version := "0.3.6-SNAPSHOT"
+version := "0.3.6"
 
 // Generated-project defaults. Keep every scaffolded version here so release
 // preparation has one authoritative inventory.
@@ -54,13 +54,13 @@ lazy val sbtCozyVersion = "0.1.18"
 
 lazy val scaffoldScalaVersion = "3.3.8"
 
-lazy val scaffoldCozyVersion = "0.3.5.1"
+lazy val scaffoldCozyVersion = "0.3.6"
 
 lazy val scaffoldInitialVersion = "0.0.1"
 
 lazy val scaffoldTextusUserAccountVersion = "0.1.4"
 
-lazy val cncfVersion = "0.5.7"
+lazy val cncfVersion = "0.5.9"
 
 lazy val simpleModelingModelVersion = "0.2.2"
 
@@ -628,7 +628,7 @@ lazy val salesOrderDisplayV2Fixture = (project in file("src/test/fixtures/sales-
     cozyDelegateProjectDir := Some((root / baseDirectory).value),
     resolvers := (root / resolvers).value,
     libraryDependencies ++= Seq(
-      "org.goldenport" %% "goldenport-cncf" % "0.5.8-SNAPSHOT",
+      "org.goldenport" %% "goldenport-cncf" % cncfVersion,
       "io.circe" %% "circe-generic" % "0.14.3",
       "io.circe" %% "circe-parser" % "0.14.3",
       "org.scalatest" %% "scalatest" % "3.2.19" % Test
