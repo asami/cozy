@@ -93,7 +93,9 @@ Determination = value    + Conclusion (reason, Facts used, rule version, ...)
 ```
 
 **Proposed:** the reason names what decided the result and the Facts used, by
-identifier, version and attribute, without their values. For Cozy this means:
+identifier, version and attribute. It may also hold the values that decided the result, if
+confidential ones use a goldenport-core type that masks them in logs and other output.
+For Cozy this means:
 
 - OUTPUT in CML declares the type of the value only. An expression that calls
   another Function receives a plain value.
@@ -104,6 +106,8 @@ identifier, version and attribute, without their values. For Cozy this means:
   evaluated, because `and` or `or` had stopped, is not included.
 - Generated Scala and the CNCF evaluator name a condition in the same way. The
   checked expression therefore needs a stable position for each condition.
+- Generated code passes a confidential value to the Conclusion only in the masked type.
+  The class comes from the confidentiality of the attribute.
 - For a table, the reason names the selected row and the columns compared, or says
   that no row matched.
 
