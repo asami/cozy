@@ -27,6 +27,8 @@ two notes differ, the CNCF note is newer for the model.
   Scala. A table can have its default rows in CML.
 - Expression languages are selectable. The default is not decided.
 - A missing or conflicting attribute gives unknown, kept apart from not matched.
+- A Constraint or Guideline that is false gives its reason. Functions of the other
+  kinds give a reason too.
 - Compatibility is not considered, because rules are not in operation yet.
 
 ## Proposed CML form
@@ -74,6 +76,23 @@ and properties are proposals until P114-04 is accepted.
    compiled code. No second form for execution is generated.
 4. **Report** an unsupported construct during generation, with its CML position.
 
+## Reasons
+
+**Proposed** in the CNCF note: a Function returns a value and a reason in one common
+form. The reason names what decided the result and the Facts used, by identifier,
+version and attribute, without their values. For Cozy this means:
+
+- A generated Function returns both, not only the value. The type belongs to CNCF.
+- Generated code records which conditions decided the result. A condition that was
+  not evaluated, because `and` or `or` had stopped, is not included.
+- Generated Scala and the CNCF evaluator name a condition in the same way. The
+  checked expression therefore needs a stable position for each condition.
+- For a table, the reason names the selected row and the columns compared, or says
+  that no row matched.
+- An expression that calls another Function uses only its value. Reasons are not
+  nested.
+- An external implementation returns its own reason. Cozy generates nothing for it.
+
 ## Starting point
 
 From reading the source at `722119c`; nothing was run.
@@ -105,7 +124,7 @@ Proposal: keep both, at different levels.
 
 Whether an optional attribute used without `exists` is an error in checking or
 gives unknown at runtime is open. P114-04 has to answer it, because the CCL note
-suggests the former.
+suggests the former. This is P114-04.l.
 
 ## Open questions
 
@@ -113,5 +132,6 @@ suggests the former.
 | --- | --- |
 | Default expression language and the first alternative (proposal: CCL, then FEEL) | P114-04 |
 | Section names, premises across objects and triples, and inline bodies | P114-04 |
+| Form of a reason, and how the position of a condition is named | P114-04 |
 | How one checked CCL library serves Cozy on Scala 2.12 and CNCF on Scala 3 | P114-04, Phase 99 |
 | How a Component declares the Entities and attributes that become Ideas. If this is written in CML, Cozy needs a separate item | CNCF P114-11 |

@@ -27,7 +27,8 @@ proposal as input to P114-04. No later Step starts before acceptance.
 - The first implementation of the default expression language, as far as functions,
   rules and table cells need it.
 - Checking with source positions.
-- Generation of Scala that builds the RuleSet, with expressions compiled.
+- Generation of Scala that builds the RuleSet, with expressions compiled. A generated
+  Function returns a value and its reason.
 - Default table rows in CML.
 
 ## Outside this Phase
@@ -61,8 +62,8 @@ proposal as input to P114-04. No later Step starts before acceptance.
 2. P99-02 — Parse FUNCTION and RULE and check names, types, multiplicity, result
    types and table columns.
 3. P99-03 — Implement the accepted core of the default expression language and its
-   checks.
+   checks, with a stable position for each condition.
 4. P99-04 — Generate Scala that builds the RuleSet, and compile it in a consumer
    fixture.
 5. P99-05 — Verify with CNCF that a generated rule and the equivalent RuleSet
-   written in Scala give the same results, and hand over the qualified generator.
+   written in Scala give the same results and reasons, and hand over the qualified generator.

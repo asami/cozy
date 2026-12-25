@@ -26,19 +26,23 @@ Plan: [Phase 99](phase-99.md)
 - [ ] The accepted core is parsed, resolved against CML types and checked for
   multiplicity.
 - [ ] Absence, false and evaluation failure stay distinct.
+- [ ] Each condition has a stable position that a reason can name.
 - [ ] Rounding is explicit, and `and` and `or` stop when the result is known.
 
 ## P99-04 — Generation
 
 - [ ] Generated Scala builds the RuleSet and compiles against the CNCF release
   that provides the model.
+- [ ] A generated Function returns its value and a reason that names the deciding
+  conditions or table row and the Facts used, without Fact values.
 - [ ] An unsupported construct is reported during generation, not at runtime.
 - [ ] The same CML generates the same output.
 
 ## P99-05 — Acceptance with CNCF
 
 - [ ] A generated rule and the equivalent RuleSet written in Scala give the same
-  result, including unknown and failure (CNCF P114-09).
+  result and reason, including unknown, and the same failure (CNCF P114-05.e and
+  P114-09).
 - [ ] The shared expression cases pass for generated code and for the CNCF
   evaluator.
 - [ ] Cozy tests, documents, handoff and an independent review are complete.
