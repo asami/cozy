@@ -78,10 +78,11 @@ and properties are proposals until P114-04 is accepted.
 
 ## Evaluation result and reason
 
-**Decided:** the value of a Function and the Metadata are separate. A Function
-returns only a value of its declared type. The evaluation result is that value and
+**Decided:** the value of a Function and the Metadata are separate. The declared type
+of a Function is the type of its value only. The evaluation result is that value and
 its own Metadata, which holds the reason. This Metadata differs from the Metadata in
-the definition of a Rule.
+the definition of a Rule. A function that carries metadata is standardized in
+goldenport, and the direction for its result is `Consequence[Result[T]]`.
 
 ```text
 Rule              = Function + Metadata (kind, target, applicability condition, ...)
@@ -93,16 +94,20 @@ identifier, version and attribute, without their values. For Cozy this means:
 
 - OUTPUT in CML declares the type of the value only. An expression that calls
   another Function receives a plain value.
-- Generated code also makes available, apart from the value, which conditions
-  decided the result. A condition that was not evaluated, because `and` or `or` had
+- A generated Function has two entries. `evaluate` returns `Consequence[Result[T]]`,
+  the value with its result metadata. `apply` returns the value alone.
+- The metadata names the conditions that decided the result. A condition that was not evaluated, because `and` or `or` had
   stopped, is not included.
 - Generated Scala and the CNCF evaluator name a condition in the same way. The
   checked expression therefore needs a stable position for each condition.
 - For a table, the reason names the selected row and the columns compared, or says
   that no row matched.
 
-The type names, and how generated code and an external implementation supply the
-reason, belong to CNCF P114-04 and are open.
+The types are proposals in the CNCF note: `Result`, `ResultMetadata` and
+`ResultFunction` in goldenport-core, and `RuleOutcome` in CNCF for evaluated, not
+matched and unknown. P114-04 accepts them. Cozy defines no type of its own, so
+generation needs the goldenport-core release that holds them. That work has no plan
+yet.
 
 ## Starting point
 
@@ -143,6 +148,6 @@ suggests the former. This is P114-04.l.
 | --- | --- |
 | Default expression language and the first alternative (proposal: CCL, then FEEL) | P114-04 |
 | Section names, premises across objects and triples, and inline bodies | P114-04 |
-| Types of the evaluation result and its Metadata, how generated code and an external implementation supply the reason, and how the position of a condition is named | P114-04 |
+| Types of the evaluation result and its metadata, and how the position of a condition is named | P114-04 |
 | How one checked CCL library serves Cozy on Scala 2.12 and CNCF on Scala 3 | P114-04, Phase 99 |
 | How a Component declares the Entities and attributes that become Ideas. If this is written in CML, Cozy needs a separate item | CNCF P114-11 |
