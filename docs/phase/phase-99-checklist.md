@@ -33,8 +33,8 @@ Plan: [Phase 99](phase-99.md)
 
 - [ ] Generated Scala builds the RuleSet and compiles against the CNCF release
   that provides the model.
-- [ ] A generated Function gives a value of its declared type, and result metadata apart
-  from it, with the accepted goldenport-core types. The metadata names the deciding conditions or table row and the Facts
+- [ ] A generated Function returns `Consequence[Determination[T]]`, where T is its declared
+  type. The Conclusion names the deciding conditions or table row and the Facts
   used, without Fact values.
 - [ ] An unsupported construct is reported during generation, not at runtime.
 - [ ] The same CML generates the same output.

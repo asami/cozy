@@ -20,7 +20,7 @@ Scala that builds the CNCF standard rule model from them.
 The owner accepts the specification in CNCF P114-04, including the handoff to
 Cozy, and authorizes implementation. P99-01 can prepare fixtures and the grammar
 proposal as input to P114-04. No later Step starts before acceptance. P99-04 also
-needs the goldenport-core release that holds the accepted result types.
+needs the goldenport-core release that holds Determination.
 
 ## Scope
 
@@ -29,7 +29,7 @@ needs the goldenport-core release that holds the accepted result types.
   rules and table cells need it.
 - Checking with source positions.
 - Generation of Scala that builds the RuleSet, with expressions compiled. A generated
-  Function keeps its value apart from the result metadata, which holds the reason.
+  Function returns a Determination, the value with a Conclusion that explains it.
 - Default table rows in CML.
 
 ## Outside this Phase

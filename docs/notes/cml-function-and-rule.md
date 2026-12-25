@@ -79,14 +79,14 @@ and properties are proposals until P114-04 is accepted.
 ## Evaluation result and reason
 
 **Decided:** the value of a Function and the Metadata are separate. The declared type
-of a Function is the type of its value only. The evaluation result is that value and
-its own Metadata, which holds the reason. This Metadata differs from the Metadata in
-the definition of a Rule. A function that carries metadata is standardized in
-goldenport, and the direction for its result is `Consequence[Result[T]]`.
+of a Function is the type of its value only. An evaluation returns `Consequence[Determination[T]]`.
+`Determination` is a goldenport-core type that holds the value and a `Conclusion`, which
+explains why the value was determined. Information that Conclusion lacks is added to
+Conclusion. It is separate from the Metadata in the definition of a Rule.
 
 ```text
-Rule              = Function + Metadata (kind, target, applicability condition, ...)
-Evaluation result = value    + Metadata (reason, Facts used, rule version, ...)
+Rule          = Function + Metadata   (kind, target, applicability condition, ...)
+Determination = value    + Conclusion (reason, Facts used, rule version, ...)
 ```
 
 **Proposed:** the reason names what decided the result and the Facts used, by
@@ -94,20 +94,18 @@ identifier, version and attribute, without their values. For Cozy this means:
 
 - OUTPUT in CML declares the type of the value only. An expression that calls
   another Function receives a plain value.
-- A generated Function has two entries. `evaluate` returns `Consequence[Result[T]]`,
-  the value with its result metadata. `apply` returns the value alone.
-- The metadata names the conditions that decided the result. A condition that was not evaluated, because `and` or `or` had
+- A generated Function has two entries. `evaluate` returns
+  `Consequence[Determination[T]]`, and `apply` returns the value alone.
+- The Conclusion names the conditions that decided the result. A condition that was not evaluated, because `and` or `or` had
   stopped, is not included.
 - Generated Scala and the CNCF evaluator name a condition in the same way. The
   checked expression therefore needs a stable position for each condition.
 - For a table, the reason names the selected row and the columns compared, or says
   that no row matched.
 
-The types are proposals in the CNCF note: `Result`, `ResultMetadata` and
-`ResultFunction` in goldenport-core, and `RuleOutcome` in CNCF for evaluated, not
-matched and unknown. P114-04 accepts them. Cozy defines no type of its own, so
-generation needs the goldenport-core release that holds them. That work has no plan
-yet.
+The extension of Conclusion, the name of the function type, and how CNCF represents not
+matched and unknown are settled in CNCF P114-04. Cozy defines no type of its own, so
+generation needs the goldenport-core release that holds them.
 
 ## Starting point
 
@@ -148,6 +146,6 @@ suggests the former. This is P114-04.l.
 | --- | --- |
 | Default expression language and the first alternative (proposal: CCL, then FEEL) | P114-04 |
 | Section names, premises across objects and triples, and inline bodies | P114-04 |
-| Types of the evaluation result and its metadata, and how the position of a condition is named | P114-04 |
+| How a Conclusion holds the reason, and how the position of a condition is named | P114-04 |
 | How one checked CCL library serves Cozy on Scala 2.12 and CNCF on Scala 3 | P114-04, Phase 99 |
 | How a Component declares the Entities and attributes that become Ideas. If this is written in CML, Cozy needs a separate item | CNCF P114-11 |
