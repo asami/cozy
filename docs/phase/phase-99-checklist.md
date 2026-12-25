@@ -1,0 +1,44 @@
+# Phase 99 Checklist — Functions and Rules in CML
+
+status=planned
+execution_started=false
+
+Plan: [Phase 99](phase-99.md)
+
+## P99-01 — Fixtures and grammar proposal
+
+- [ ] Fixtures cover the four rule kinds, a shared Function, an inline body and a
+  table with default rows.
+- [ ] Every CML construct in the fixtures corresponds to the accepted P114-04
+  specification, or is returned to it as a question.
+- [ ] The use of an optional attribute without `exists` has one accepted meaning.
+- [ ] The type model shared with Phase 95 and its owner are recorded.
+
+## P99-02 — Parsing and checking
+
+- [ ] FUNCTION and RULE appear in the CML semantic model with source positions.
+- [ ] An unknown Function, a wrong argument, a result type not allowed for the
+  kind, and both or neither of reference and body are errors with their position.
+- [ ] A wrong table column, type or empty input cell is an error.
+
+## P99-03 — Expressions
+
+- [ ] The accepted core is parsed, resolved against CML types and checked for
+  multiplicity.
+- [ ] Absence, false and evaluation failure stay distinct.
+- [ ] Rounding is explicit, and `and` and `or` stop when the result is known.
+
+## P99-04 — Generation
+
+- [ ] Generated Scala builds the RuleSet and compiles against the CNCF release
+  that provides the model.
+- [ ] An unsupported construct is reported during generation, not at runtime.
+- [ ] The same CML generates the same output.
+
+## P99-05 — Acceptance with CNCF
+
+- [ ] A generated rule and the equivalent RuleSet written in Scala give the same
+  result, including unknown and failure (CNCF P114-09).
+- [ ] The shared expression cases pass for generated code and for the CNCF
+  evaluator.
+- [ ] Cozy tests, documents, handoff and an independent review are complete.

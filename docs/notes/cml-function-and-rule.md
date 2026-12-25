@@ -1,0 +1,117 @@
+# Functions and Rules in CML
+
+Status: working note, not a contract\
+Date: 2026-12-25\
+Plan: [Phase 99](../phase/phase-99.md)\
+Rationale: [Why CML describes a Rule as a Function and Metadata](../journal/2026/12/2026-12-25-cml-function-and-rule-direction.md)
+
+CNCF is planning a standard rule model: the CML description of rules as objects,
+managed by the Component. This note covers the Cozy side, which is the grammar,
+checking and Scala generation. The model, its evaluation and external
+definitions belong to CNCF, in the note
+`standard-rule-model-provisional-specification.md` of
+[goldenport-cncf PR 8](https://github.com/asami/goldenport-cncf/pull/8). When the
+two notes differ, the CNCF note is newer for the model.
+
+## Decided
+
+- A Rule is a Function and Metadata.
+- A Function takes Facts and returns a result. Its body is an expression, a
+  table or an external implementation.
+- Metadata says how the result is used: the kind, target, applicability
+  condition, validity period, explanation, grounds and message. The accepted form
+  also has a priority; CNCF proposes to remove it.
+- The kinds are Constraint, Guideline, Calculation and Derivation. DecisionTable
+  is a form of a Function body, not a kind. Production is not a rule kind.
+- A body can be written as an expression in CML and should be projectable to
+  Scala. A table can have its default rows in CML.
+- Expression languages are selectable. The default is not decided.
+- A missing or conflicting attribute gives unknown, kept apart from not matched.
+- Compatibility is not considered, because rules are not in operation yet.
+
+## Proposed CML form
+
+FUNCTION and RULE are separate sections. A RULE refers to a Function by name, or
+holds a body that only it uses.
+
+```text
+# FUNCTION
+
+## publishedAfterSource
+
+- OUTPUT :: boolean
+- EXPRESSION :: book.publicationYear >= source.publicationYear
+
+### PARAMETER
+
+| name   | type | multiplicity |
+|--------+------+--------------|
+| book   | Book | 1            |
+| source | Book | 1            |
+
+# RULE
+
+## PublishedAfterSource
+
+- KIND :: constraint
+- PREMISE :: book : Book
+- PREMISE :: source : Book
+- PREMISE :: (book, basedOn, source)
+- MESSAGE :: The publication year is earlier than that of the source book.
+- FUNCTION :: publishedAfterSource(book, source)
+```
+
+Giving both a reference and a body, or neither, is an error. The section names
+and properties are proposals until P114-04 is accepted.
+
+## Work for Cozy
+
+1. **Parse** FUNCTION and RULE into the CML semantic model, keeping source
+   locations.
+2. **Check** names, types, multiplicity, the result type for each kind, table
+   columns, and references to a Function.
+3. **Generate** Scala that builds the CNCF RuleSet, with each expression as
+   compiled code. No second form for execution is generated.
+4. **Report** an unsupported construct during generation, with its CML position.
+
+## Starting point
+
+From reading the source at `722119c`; nothing was run.
+
+- No FUNCTION or RULE section handling was found in the modeler. `rule` exists as
+  a reference target in the dynamic and causal metadata, without a definition
+  behind it, and expressions in that metadata are kept as text.
+- [CCL](cml-constraint-language.md) is a design note without an implementation.
+  It is the proposed default expression language, for functions as well as
+  constraints.
+- [Phase 95](../phase/phase-95.md) plans a normalized model of CML types, fields,
+  presence and multiplicity for schema outputs. Parameters and results of a
+  Function need the same type information, so Phase 99 should use that model, not
+  add another.
+
+## Missing values: CCL and unknown
+
+CCL has no null. An absent value is expressed by multiplicity, and the author has
+to state how absence is interpreted before a Constraint yields a Boolean. The new
+decision says that a missing attribute makes the rule result unknown.
+
+Proposal: keep both, at different levels.
+
+- Inside a CCL expression nothing changes. Unknown is not a CCL value.
+- Around it, the rule evaluation in CNCF finds that a needed attribute is
+  missing, and returns unknown without treating the expression as false.
+- An expression that handles absence itself, for example with `exists`, is
+  evaluated normally.
+
+Whether an optional attribute used without `exists` is an error in checking or
+gives unknown at runtime is open. P114-04 has to answer it, because the CCL note
+suggests the former.
+
+## Open questions
+
+| Question | Settled by |
+| --- | --- |
+| Default expression language and the first alternative (proposal: CCL, then FEEL) | P114-04 |
+| Section names, premises across objects and triples, and inline bodies | P114-04 |
+| How one checked CCL library serves Cozy on Scala 2.12 and CNCF on Scala 3 | P114-04, Phase 99 |
+| How a Component declares the Entities and attributes that become Ideas. If this is written in CML, Cozy needs a separate item | CNCF P114-11 |

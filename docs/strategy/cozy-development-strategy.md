@@ -1,9 +1,13 @@
 # Cozy Development Strategy
 
 Date: 2026-07-28
-Updated: 2026-12-14 (Asia/Tokyo)
+Updated: 2026-12-25 (Asia/Tokyo)
 
 Status: active
+
+## Functions and rules in CML — planned — 2026-12-25
+
+[Phase 99](../phase/phase-99.md) / [checklist](../phase/phase-99-checklist.md), DEV-046, adds FUNCTION and RULE to CML and generates Scala that builds the CNCF standard rule model. A Rule is a Function and Metadata. The Phase waits for the specification in CNCF P114-04 and changes no existing Phase or priority. See the [note](../notes/cml-function-and-rule.md).
 
 ## Textus component initialization — planned — 2026-12-14
 
@@ -1841,6 +1845,7 @@ Origin:
 | DEV-043 | [2026-11-17 DDD review request](../journal/2026/11/2026-11-17-term-pattern-presentation-plan.md) | Carry glossary-owned labels and original-language pattern names through accepted producer metadata into HTML and LaTeX/PDF color and typography. Supply LexiDox grammar/parser/validation/serialization delivery, versioned Core-side term identity/presentation intent and Document/renderer propagation, original-language/established-Japanese-translation/Japanese profiles, PDF selection and HTML reader switching, including bold/color pattern styles; deliver usable versions/configuration before downstream DDD adoption. | NEW_PHASE | [Phase 93](../phase/phase-93.md) / [checklist](../phase/phase-93-checklist.md), four Steps accepted; documentation-repair re-review and native release closure pending | ADOPTED |
 | DEV-044 | [2026-11-25 KnowledgeHub provenance report review](../journal/2026/11/2026-11-25-logic-tree-display-improvement-plan.md) | Show the Core Step hierarchy as the initial view of the v2 logic tree and reveal a selected node’s detail card, with bilingual and keyboard acceptance. | NEW_PHASE | [Phase 96](../phase/phase-96.md) / [checklist](../phase/phase-96-checklist.md), PLANNED, unstarted | ADOPTED |
 | DEV-045 | [CAR scaffold](../spec/car-project-scaffold.md) | Extend component initialization with optional CML, Phase, Checklist and independent AI setup. | NEW_PHASE | [Phase 97](../phase/phase-97.md) / [checklist](../phase/phase-97-checklist.md), PLANNED, unstarted | ADOPTED |
+| DEV-046 | [2026-12-25 rule direction](../journal/2026/12/2026-12-25-cml-function-and-rule-direction.md) | Define functions, decision tables and rules in CML, check them, and generate Scala that builds the CNCF standard rule model. | NEW_PHASE | [Phase 99](../phase/phase-99.md) / [checklist](../phase/phase-99-checklist.md), PLANNED, unstarted | ADOPTED |
 
 The Phase 71 sequence is a serial, single-Cozy-repository planning split.
 The current user-approved completion boundaries are in the
