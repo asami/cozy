@@ -35,7 +35,7 @@ Plan: [Phase 99](phase-99.md)
   that provides the model.
 - [ ] A generated Function returns `Consequence[Determination[T]]`, where T is its declared
   type. The Conclusion names the deciding conditions or table row and the Facts
-  used. A confidential value appears only in the masked type.
+  used. A confidential value appears only as `Confidential`.
 - [ ] An unsupported construct is reported during generation, not at runtime.
 - [ ] The same CML generates the same output.
 
