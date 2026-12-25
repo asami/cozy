@@ -79,10 +79,13 @@ and properties are proposals until P114-04 is accepted.
 ## Evaluation result and reason
 
 **Decided:** the value of a Function and the Metadata are separate. The declared type
-of a Function is the type of its value only. An evaluation returns `Consequence[Determination[T]]`.
+of a Function is the type of its value only. An evaluation returns
+`Consequence[Determination[T]]`.
 `Determination` is a goldenport-core type that holds the value and a `Conclusion`, which
 explains why the value was determined. Information that Conclusion lacks is added to
-Conclusion. It is separate from the Metadata in the definition of a Rule.
+Conclusion. It is separate from the Metadata in the definition of a Rule. The function
+type is a type declaration in goldenport-core, not a class:
+`type DeterminationFunction[-A, +T] = A => Consequence[Determination[T]]`.
 
 ```text
 Rule          = Function + Metadata   (kind, target, applicability condition, ...)
@@ -94,17 +97,18 @@ identifier, version and attribute, without their values. For Cozy this means:
 
 - OUTPUT in CML declares the type of the value only. An expression that calls
   another Function receives a plain value.
-- A generated Function has two entries. `evaluate` returns
-  `Consequence[Determination[T]]`, and `apply` returns the value alone.
-- The Conclusion names the conditions that decided the result. A condition that was not evaluated, because `and` or `or` had
-  stopped, is not included.
+- A generated Function is an ordinary Scala function of this shape, without a base class.
+  Its identifier and version are not part of it. Cozy generates them into the RuleSet,
+  next to the function.
+- The Conclusion names the conditions that decided the result. A condition that was not
+  evaluated, because `and` or `or` had stopped, is not included.
 - Generated Scala and the CNCF evaluator name a condition in the same way. The
   checked expression therefore needs a stable position for each condition.
 - For a table, the reason names the selected row and the columns compared, or says
   that no row matched.
 
-The extension of Conclusion, the name of the function type, and how CNCF represents not
-matched and unknown are settled in CNCF P114-04. Cozy defines no type of its own, so
+The extension of Conclusion, where the identifier and version of a Function are held, and
+how CNCF represents not matched and unknown are settled in CNCF P114-04. Cozy defines no type of its own, so
 generation needs the goldenport-core release that holds them.
 
 ## Starting point
