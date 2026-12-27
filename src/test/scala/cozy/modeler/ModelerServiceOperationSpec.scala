@@ -720,7 +720,7 @@ class ModelerServiceOperationSpec extends AnyWordSpec with Matchers with GivenWh
    * - postal_lookup: Look up an address from a postal code.</pre>
    */
   object AddressService extends ServiceDefinition {""")
-        content should include (""".summary("Address service for postal address support.").description("Address service for postal address support.Provides help-visible metadata for CNCF projections.\n\nUse cases:\n- postal_lookup: Look up an address from a postal code.").""")
+        content should include (""".summary("Address service for postal address support.").description("Address service for postal address support.Provides help-visible metadata for CNCF projections.\n\nUse cases:\n- postal_lookup: Look up an address from a postal code.")""")
         content should include ("""Use cases:""")
         content should include ("""postal_lookup: Look up an address from a postal code.""")
         content should include ("""OperationDefinition.Specification.Builder("lookupAddress").""")
