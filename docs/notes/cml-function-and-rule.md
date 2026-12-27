@@ -13,6 +13,13 @@ definitions belong to CNCF, in the note
 [goldenport-cncf PR 8](https://github.com/asami/goldenport-cncf/pull/8). When the
 two notes differ, the CNCF note is newer for the model.
 
+## Where the rules are used
+
+Textus has three stages: Information, which people confirm in `textus-knowledge-workbench`,
+Ideas, and Facts, which `textus-fact-lens` provides. A rule takes Facts. CNCF evaluates the
+rules generated from CML in two places: in Operations, which pass their own objects as
+Facts, and for `textus-fact-lens`, where rules derive more Facts.
+
 ## Decided
 
 - A Rule is a Function and Metadata.
