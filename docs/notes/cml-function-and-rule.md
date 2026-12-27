@@ -19,10 +19,16 @@ two notes differ, the CNCF note is newer for the model.
 - A Function takes Facts and returns a result. Its body is an expression, a
   table or an external implementation.
 - Metadata says how the result is used: the kind, target, applicability
-  condition, validity period, explanation, grounds and message. The accepted form
-  also has a priority; CNCF proposes to remove it.
+  condition, validity period, explanation, grounds and message. A rule has no priority.
 - The kinds are Constraint, Guideline, Calculation and Derivation. DecisionTable
   is a form of a Function body, not a kind. Production is not a rule kind.
+- A Constraint and a Guideline give a boolean. A Calculation and a Derivation give any
+  declared type.
+- There is no report-only Constraint. A rule that should only report is a Guideline.
+- FUNCTION stays outside a RULESET, and a RULE refers to it by name. An expression or table
+  that only one rule uses can be written inside that RULE.
+- An association with several values needs an explicit quantifier, all or any.
+- A derived result is a triple by default.
 - A body can be written as an expression in CML and should be projectable to
   Scala. A table can have its default rows in CML.
 - Expression languages are selectable. The default is not decided.
@@ -41,9 +47,8 @@ two notes differ, the CNCF note is newer for the model.
 
 ## CML form
 
-The nesting of RULESET and RULE is decided. **Proposed:** FUNCTION stays outside a RULESET,
-so that rules in several RuleSets can use one Function. A RULE refers to a Function by
-name, or holds a body that only it uses.
+The nesting of RULESET and RULE and the place of FUNCTION are decided. FUNCTION is outside a
+RULESET, so that rules in several RuleSets can use one Function.
 
 ```text
 # FUNCTION
@@ -101,7 +106,7 @@ An error that a rule causes names the rule by its ID and its path. For Cozy this
 1. **Parse** FUNCTION, RULESET and RULE into the CML semantic model, keeping source
    locations.
 2. **Check** names, types, multiplicity, the result type for each kind, table
-   columns, and references to a Function.
+   columns, quantifiers, and references to a Function.
 3. **Generate** Scala that builds the CNCF RuleSet, with each expression as
    compiled code. No second form for execution is generated.
 4. **Report** an unsupported construct during generation, with its CML position.
@@ -197,7 +202,7 @@ suggests the former. This is P114-04.l.
 | Question | Settled by |
 | --- | --- |
 | Default expression language and the first alternative (proposal: CCL, then FEEL) | P114-04 |
-| FUNCTION outside a RULESET, premises across objects and triples, and inline bodies | P114-04 |
+| Premises across objects and triples, and how a quantifier is written | P114-04 |
 | How Cozy on Scala 2.12 generates a UniversalId, which goldenport-core defines on Scala 3 | P114-04, Phase 99 |
 | How a table row gets its name in CML | P114-04 |
 | How a Conclusion holds the reason, and how the position of a condition is named | P114-04 |

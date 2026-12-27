@@ -16,6 +16,15 @@ because the name is repeated and a typing error makes a new RuleSet. A RULE outs
 is an error, so no default RuleSet with a hidden name is needed. This replaces the top-level
 `# RULE` that the CML grammar note planned.
 
+FUNCTION stays outside, because rules in several RuleSets can use one Function. A body that
+only one rule uses is written in that RULE, so it needs no name.
+
+## No priority
+
+The Metadata first had a rule priority. It only orders processing. It has no effect on the
+result when all violations are collected and a derivation cannot overwrite, so the owner
+removed it.
+
 ## Version of the Component
 
 A version in each RULESET must be raised by hand, and a forgotten change gives two contents

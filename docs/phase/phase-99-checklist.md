@@ -25,6 +25,7 @@ Plan: [Phase 99](phase-99.md)
   errors with their positions, as accepted in P114-04.
 - [ ] An unknown Function, a wrong argument, a result type not allowed for the
   kind, and both or neither of reference and body are errors with their position.
+- [ ] A use of an association with several values without all or any is an error.
 - [ ] A wrong table column, type or empty input cell is an error. Each row has a name that
   its path can use.
 - [ ] The CML grammar note describes RULESET instead of a top-level RULE.
