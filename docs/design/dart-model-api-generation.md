@@ -652,8 +652,8 @@ Native acceptance history records local Step commits.
 ## Historical attribution and scope
 
 The [provisional proposal](../notes/dart-model-api-code-generation-provisional-specification.md)
-and [KnowledgeHub planning journal](../journal/2026/09/2026-09-15-dart-code-generation-knowledgehub-consumer.md)
-retain the imported GitHub Phase 55/KnowledgeHub origin. Phase 65 and CBD Support
+and [consumer planning journal](../journal/2026/09/2026-09-15-dart-code-generation-knowledgehub-consumer.md)
+retain the imported GitHub Phase 55 and consumer origin. Phase 65 and CBD Support
 are the active assignment; local completed Phase 55 remains separate. The
 Phase 50–53 UI roadmap and [Phase 54](../phase/phase-54.md) semantic authority
 remain their own boundaries. This target does not generate Flutter widgets,

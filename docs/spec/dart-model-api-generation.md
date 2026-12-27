@@ -16,7 +16,7 @@ Documentation roles and authority follow the Core Rule Map in
 [spec style](../../ai/directive/core/spec-style.md). Current progress belongs in
 the [checklist](../phase/phase-65-checklist.md). The imported
 [provisional proposal](../notes/dart-model-api-code-generation-provisional-specification.md)
-and [KnowledgeHub journal](../journal/2026/09/2026-09-15-dart-code-generation-knowledgehub-consumer.md)
+and [consumer journal](../journal/2026/09/2026-09-15-dart-code-generation-knowledgehub-consumer.md)
 remain historical evidence: the current assignment is Phase 65 and Textus CBD
 Support; completed local Phase 55 is the site-context media-registration closure.
 

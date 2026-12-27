@@ -203,10 +203,10 @@ An SIE-linked BoK Project declares this public authoring metadata in its
 
 ```yaml
 sie:
-  projection: nict-knowledgehub
+  projection: example-project
   component: textus-semantic-integration-engine
-  subsystem: nict-knowledgehub-runtime
-  handoff_base: https://sie.example.com/nict-knowledgehub/
+  subsystem: example-project-runtime
+  handoff_base: https://sie.example.com/example-project/
 ```
 
 `projection` is the stable SIE projection identifier. `component` is an
