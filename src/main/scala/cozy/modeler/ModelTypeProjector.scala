@@ -37,7 +37,7 @@ import scala.collection.mutable
 /*
  * @since   Aug. 14, 2026
  *  version Oct. 19, 2026
- * @version Dec.  2, 2026
+ * @version Dec. 28, 2026
  * @author ASAMI, Tomoharu
  */
 private[modeler] final class ModelTypeProjector(val context: ModelBuildContext) {
@@ -540,7 +540,7 @@ private[modeler] final class ModelTypeProjector(val context: ModelBuildContext) 
       val description = Description.empty
       val objectref = MObjectRef(pkg, p.entity)
       val kind = p.kind.toLowerCase match {
-        case "composition" => MAssociation.Composition
+        case "composition" => MAssociation.AggregateComposition
         case "aggregation" => MAssociation.Aggregation
         case _ => MAssociation.Association
       }

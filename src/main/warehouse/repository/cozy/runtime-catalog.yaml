@@ -1,7 +1,7 @@
 schemaVersion: 1
-generatedAt: 2026-12-23T21:21:16Z
-recommended: 0.3.6
-latestStable: 0.3.6
+generatedAt: 2026-12-27T01:45:37Z
+recommended: 0.3.7
+latestStable: 0.3.7
 latestSnapshot:
 mavenRepositories:
   - https://www.simplemodeling.org/repository/maven
@@ -132,3 +132,10 @@ versions:
     cncfVersions: 0.5.10
     scalaBinaryVersion: "2.12"
     module: org.simplemodeling:cozy_2.12:0.3.7
+    publishedAt: 2026-12-27T01:45:37Z
+  - version: 0.3.8
+    channel: stable
+    status: active
+    cncfVersions: 0.5.10
+    scalaBinaryVersion: "2.12"
+    module: org.simplemodeling:cozy_2.12:0.3.8
