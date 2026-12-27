@@ -126,3 +126,9 @@ versions:
     scalaBinaryVersion: "2.12"
     module: org.simplemodeling:cozy_2.12:0.3.6
     publishedAt: 2026-12-23T21:21:16Z
+  - version: 0.3.7
+    channel: stable
+    status: active
+    cncfVersions: 0.5.10
+    scalaBinaryVersion: "2.12"
+    module: org.simplemodeling:cozy_2.12:0.3.7

@@ -7,9 +7,9 @@ import org.scalatest.wordspec.AnyWordSpec
 
 /*
  * @since   Jul. 28, 2026
- *  version Jul. 28, 2026
  *  version Aug. 21, 2026
- * @version Sep.  1, 2026
+ *  version Sep.  1, 2026
+ * @version Dec. 27, 2026
  * @author  ASAMI, Tomoharu
  */
 final class Phase51Cv07DevelopmentReleaseAcceptanceSpec
@@ -286,6 +286,13 @@ final class Phase51Cv07DevelopmentReleaseAcceptanceSpec
           GenerationCompatibilityBoundary.createPair(
             "0.5.7",
             "0.3.5.1"
+          ),
+          GenerationPairStatus.Proven
+        ),
+        GenerationPairEvidence(
+          GenerationCompatibilityBoundary.createPair(
+            "0.5.9",
+            "0.3.6"
           ),
           GenerationPairStatus.Proven
         )

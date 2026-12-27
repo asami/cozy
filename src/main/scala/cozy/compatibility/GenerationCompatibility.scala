@@ -4,7 +4,8 @@ import io.circe.{Json, parser}
 
 /*
  * @since   Jul. 28, 2026
- * @version Aug. 20, 2026
+ *  version Aug. 20, 2026
+ * @version Dec. 27, 2026
  * @author  ASAMI, Tomoharu
  */
 
@@ -42,6 +43,8 @@ object GenerationAdmission {
 sealed trait GenerationDiagnosticCode
 object GenerationDiagnosticCode {
   case object MalformedEvidence extends GenerationDiagnosticCode
+  case object CatalogRefreshFailed extends GenerationDiagnosticCode
+  case object UnregisteredPairAfterCatalogRefresh extends GenerationDiagnosticCode
   case object MissingCncfTarget extends GenerationDiagnosticCode
   case object MissingCozyGenerator extends GenerationDiagnosticCode
   case object ContradictorySource extends GenerationDiagnosticCode
@@ -125,10 +128,18 @@ object GenerationCompatibilityEvidenceLoader {
   val resourceName = "META-INF/cozy/generation-compatibility.v1.json"
 
   def load(resourceName: String = this.resourceName): Either[Vector[GenerationDiagnostic], GenerationCompatibilityEvidence] = {
-    Option(getClass.getClassLoader.getResourceAsStream(resourceName)) match {
-      case None => Left(Vector(_error("Evidence resource is missing.", Some(resourceName))))
+    if (resourceName == this.resourceName) loadFor(None)
+    else _load_resource(resourceName)
+  }
+
+  private[compatibility] def loadFor(pair: Option[GenerationPair]): Either[Vector[GenerationDiagnostic], GenerationCompatibilityEvidence] =
+    _load_resource(resourceName).flatMap(GenerationRuntimeCatalog.augment(_, pair))
+
+  private def _load_resource(name: String): Either[Vector[GenerationDiagnostic], GenerationCompatibilityEvidence] = {
+    Option(getClass.getClassLoader.getResourceAsStream(name)) match {
+      case None => Left(Vector(_error("Evidence resource is missing.", Some(name))))
       case Some(stream) =>
-        try parse(scala.io.Source.fromInputStream(stream, "UTF-8").mkString, resourceName)
+        try parse(scala.io.Source.fromInputStream(stream, "UTF-8").mkString, name)
         finally stream.close()
     }
   }

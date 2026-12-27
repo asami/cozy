@@ -19,6 +19,18 @@ Cozy-only, and both-unsupported diagnostics remain distinct.
 Version-number equality or similarity never supplies proof. The current
 checked-in `0.5.1`/`0.3.0` observation is explicitly unproven.
 
+The official Cozy runtime catalog is the publication surface for new verified
+pairs. Its stable active entries already drive launcher selection through
+`cncfVersions`. Cozy projects those same entries into its generation evidence
+from a local copy. The runtime can adopt later CNCF versions without changing
+the Cozy artifact. The cache lives under `~/.textus/catalog/cozy/` and can be
+refreshed separately from generation. Default-mode admission refreshes once
+when it encounters an unregistered exact pair. An invocation can select a
+local copy as its sole authority, including an offline copy distributed with
+a build environment. That selection performs no implicit retrieval.
+The existing exact-coordinate and executing-version checks apply to both
+bundled and catalog evidence.
+
 Project contract, owning-build bridge, and CLI are explicit sources. Every
 present explicit source must agree; disagreement returns a typed contradiction
 diagnostic. When they agree, provenance is selected by project contract,

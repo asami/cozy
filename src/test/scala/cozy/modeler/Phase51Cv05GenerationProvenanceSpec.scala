@@ -18,7 +18,8 @@ import play.api.libs.json.{JsBoolean, JsNull, JsNumber, JsObject, JsString, JsVa
  * @since   Jul. 27, 2026
  *  version Jul. 28, 2026
  *  version Aug.  7, 2026
- * @version Oct.  9, 2026
+ *  version Oct.  9, 2026
+ * @version Dec. 27, 2026
  * @author  ASAMI, Tomoharu
  */
 final class Phase51Cv05GenerationProvenanceSpec
@@ -117,6 +118,9 @@ final class Phase51Cv05GenerationProvenanceSpec
             "the CLI validates exact inputs and then receives a contradictory generator"
           )
           cozy.Cozy.main(arguments)
+          val catalogerror = intercept[Exception] {
+            cozy.Cozy.main(arguments ++ Array("--compatibility-catalog", directory.resolve("missing.yaml").toString))
+          }
           val contradictions = Vector(
             "--cozy-generator-version" -> "0.0.0-contradictory",
             "--cncf-version" -> "0.0.0-target",
@@ -146,6 +150,7 @@ final class Phase51Cv05GenerationProvenanceSpec
           contradictions(1).getMessage should include("target.cncfVersion")
           contradictions(2).getMessage should include("source.identity")
           modelerror.getMessage should include("generator.simpleModelingModelVersion")
+          catalogerror.getMessage should include("code=MalformedEvidence")
           backendresult.left.toOption.get.map(_.source) should contain("generator.simpleModelerBackendVersion")
           cozy.Cozy._help_text should include("generation-provenance-validate")
           cozy.Cozy._help_text should not include "--generation-source-sha256"

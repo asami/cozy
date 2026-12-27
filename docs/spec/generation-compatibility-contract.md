@@ -16,6 +16,42 @@ CLI source selects a pair. The packaged
 0.5.1/0.3.0 pair is `unproven`. Runtime minimum/maximum/excluded/tested values
 are separate CAR metadata and are not used to infer generation compatibility.
 
+`cozy refresh-generation-catalog` retrieves the official Cozy runtime catalog
+from `https://www.simplemodeling.org/repository/cozy/runtime-catalog.yaml`.
+The command validates the catalog before replacing the saved copy at
+`~/.textus/catalog/cozy/runtime-catalog.yaml`. With `--compatibility-catalog
+<file>` it saves to the selected file. The destination's parent directories
+are created as needed. A failed retrieval or validation preserves the
+previous copy.
+
+Ordinary generation, provenance validation, CAR packaging and CAR review
+check local evidence first. If an exact immutable pair is missing in default
+mode, the invocation retrieves the official catalog once, validates and saves
+it, and retries the same pair. A refresh failure preserves the saved file and
+reports the cause. A pair still missing after refresh has its own diagnostic.
+An existing decision, including an explicit rejection, needs no retrieval.
+
+The `--compatibility-catalog <file>` CLI parameter selects the sole catalog
+for one invocation. An unreadable or malformed selected file fails with a
+compatibility diagnostic. An explicit file is never refreshed during
+generation or validation, so it can be used offline. The explicit refresh
+command remains available to update either destination.
+
+An active stable catalog entry with the exact Cozy Maven module and a
+`cncfVersions` value adds the named immutable CNCF and Cozy pairs. The
+catalog supplements bundled evidence in default mode. Bundled decisions for
+existing pairs and the bundled default retain their meaning in that mode.
+A new CNCF release can use an existing Cozy binary after the pair is verified,
+listed in the official catalog and saved locally. Missing and mutable pairs
+retain the existing release admission checks.
+
+The catalog option is consumed by the executing Cozy runtime. For a launch
+that selects Cozy by CNCF version, the launcher resolves the Cozy version
+before passing arguments to the runtime. Run `cozy runtime refresh` if the
+launcher cannot resolve a newly listed pair, or select the exact Cozy
+runtime with `--runtime <version>` before the command. An offline launcher
+also needs the selected Cozy artifact and its dependencies available locally.
+
 Cozy `0.3.5` and `0.3.5.1` are each paired with CNCF `0.5.7` for release
 generation. Qualifying each pair requires generation through the ordinary
 Cozy entry point with the CNCF `0.5.7` runtime descriptor and compilation of
@@ -303,8 +339,9 @@ generation-provenance-validate <model-file> --save <generation-output-root> --cn
 The command compares the selected CNCF and Cozy versions, compiled backend
 version, selected model version (defaulting to the current compiled model
 version), and source identity, then validates actual source access and output
-paths. It requires no source or descriptor hash argument and prints only the
-successful metadata path. It does not replace descriptor preflight validation.
+paths. It checks the exact pair using the same compatibility catalog selection
+as generation before reporting success. Development provenance can describe
+an explicit SNAPSHOT pair. The command prints the metadata path on success.
 
 CV-05B owns the CNCF build consumer. Its selected input value contains only
 cozyGeneratorVersion, cncfTargetVersion, runtimeDescriptor, source and

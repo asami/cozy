@@ -8,6 +8,7 @@ import org.goldenport.kaleidox.Kaleidox
 import org.goldenport.kaleidox.http.HttpHandle
 import cozy.archive.{CozyArchivePackager, SubcomponentReleasePackaging}
 import cozy.bok.CozyBok
+import cozy.compatibility.GenerationRuntimeCatalog
 import cozy.document.{CozyDocumentConfirmationCommand, CozyDocumentDescriptionCommand, CozyDocumentLogicTreeCommand, CozyDocumentProject}
 import cozy.lint.{CozyBuildLint, CozyCarAbiLint, CozyCarLint, CozyCmlLint, CozyRepositoryLint}
 import cozy.media.CozyMedia
@@ -36,7 +37,7 @@ import scala.util.control.NonFatal
  *  version Aug. 20, 2026
  *  version Sep. 28, 2026
  *  version Oct. 15, 2026
- * @version Dec. 24, 2026
+ * @version Dec. 27, 2026
  * @author  ASAMI, Tomoharu
  */
 class Cozy(
@@ -468,6 +469,14 @@ class Cozy(
             simpleModelingModelVersion = modelversion,
             sourceIdentity = sourceidentity
           )
+        )
+        val pair = cozy.compatibility.GenerationCompatibilityBoundary.createPair(targetversion, cozyversion)
+        val outputversion = if (cozyversion.toUpperCase(java.util.Locale.ROOT).contains("SNAPSHOT")) cozyversion else targetversion
+        cozy.compatibility.GenerationCompatibilityBoundary.requireAccepted(
+          cozy.compatibility.GenerationSourceValues(None, None, Some(pair)),
+          outputversion,
+          org.simplemodeling.cozy.BuildInfo.version,
+          "generation-provenance-validate"
         )
         println(
           s"Generation provenance valid: ${output.resolve(cozy.modeler.GenerationProvenance.METADATA_PATH)}"
@@ -999,6 +1008,10 @@ object Cozy {
   private[cozy] def _car_run_server_debug_script(): String = CozyScaffold.carRunServerDebugScript()
   private[cozy] def _car_launcher_script(): String = CozyScaffold.carLauncherScript()
   private[cozy] val _help_text: String = CozyScaffold.helpText +
+    "\nGeneration compatibility:\n" +
+    "  refresh-generation-catalog [--compatibility-catalog <file>]\n" +
+    "  --compatibility-catalog <file> selects a saved local catalog for generation and CAR validation.\n" +
+    "  Default: ~/.textus/catalog/cozy/runtime-catalog.yaml\n" +
     "\nCapability production (modeler-scala/modeler-scala-value, CNCF with explicit --save):\n" +
     "  --capability-request <closed-request.json> --capability-source-root <source-root>\n" +
     "  Both options require one literal value and exactly one selected positional CML source.\n" +
@@ -1023,10 +1036,21 @@ object Cozy {
   def build(args: Array[String]): Cozy = CozyRuntime.build(args)
 
   def main(args: Array[String]): Unit = {
-    val preflight = CozyCliPreflight.parse(args)
-    CozyCliLogging.configure(preflight.outputPolicy)
-    if (!_execute_preflight_cli(preflight))
-      CozyRuntime.main(args)
+    GenerationRuntimeCatalog.withArguments(args.toList) {
+      case "refresh-generation-catalog" :: Nil =>
+        GenerationRuntimeCatalog.refresh(GenerationRuntimeCatalog.selectedPath).fold(
+          errors => RAISE.invalidArgumentFault(errors.map(_.message).mkString("; ")),
+          path => println(s"Saved Cozy runtime catalog to $path")
+        )
+      case "refresh-generation-catalog" :: _ =>
+        RAISE.invalidArgumentFault("Usage: cozy refresh-generation-catalog [--compatibility-catalog <file>]")
+      case arguments =>
+        val effective = arguments.toArray
+        val preflight = CozyCliPreflight.parse(effective)
+        CozyCliLogging.configure(preflight.outputPolicy)
+        if (!_execute_preflight_cli(preflight))
+          CozyRuntime.main(effective)
+    }
   }
 
   private[cozy] def _execute_preflight_cli(preflight: CozyCliPreflight): Boolean =

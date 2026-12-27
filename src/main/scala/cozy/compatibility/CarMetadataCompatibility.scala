@@ -6,7 +6,8 @@ import org.goldenport.RAISE
 /*
  * @since   Jul. 27, 2026
  *  version Jul. 29, 2026
- * @version Sep. 27, 2026
+ *  version Sep. 27, 2026
+ * @version Dec. 27, 2026
  * @author  ASAMI, Tomoharu
  */
 private[cozy] object CarMetadataCompatibility {
@@ -369,10 +370,11 @@ private[cozy] object CarMetadataCompatibility {
         contract.cncfCompileTarget.version,
         contract.cozyVersion
       )
+    val executingversion = org.simplemodeling.cozy.BuildInfo.version
     val loaded =
       acceptancecontext.
         map(context => Right(context.evidence)).
-        getOrElse(GenerationCompatibilityEvidenceLoader.load())
+        getOrElse(GenerationCompatibilityEvidenceLoader.loadFor(Some(pair).filter(_.cozyGenerator.version == executingversion)))
     loaded match {
       case Left(values) =>
         values.map(_generation_diagnostic)
@@ -383,7 +385,7 @@ private[cozy] object CarMetadataCompatibility {
             outputversion,
             acceptancecontext.
               map(_.executingCozyVersion).
-              getOrElse(org.simplemodeling.cozy.BuildInfo.version),
+              getOrElse(executingversion),
             evidence
           )
         if (decision.result == GenerationAdmission.Supported)

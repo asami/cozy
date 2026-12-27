@@ -4,8 +4,8 @@ import org.goldenport.RAISE
 
 /*
  * @since   Jul. 28, 2026
- *  version Jul. 28, 2026
- * @version Aug. 20, 2026
+ *  version Aug. 20, 2026
+ * @version Dec. 27, 2026
  * @author  ASAMI, Tomoharu
  */
 object GenerationCompatibilityBoundary {
@@ -81,7 +81,11 @@ object GenerationCompatibilityBoundary {
     executingCozyVersion: String,
     boundary: String
   ): GenerationAcceptanceDecision = {
-    val evidence = GenerationCompatibilityEvidenceLoader.load().fold(
+    val selected = Vector(sources.projectContract, sources.owningBuildBridge, sources.cli).flatten.distinct match {
+      case Vector(pair) if pair.cozyGenerator.version == executingCozyVersion => Some(pair)
+      case _ => None
+    }
+    val evidence = GenerationCompatibilityEvidenceLoader.loadFor(selected).fold(
       diagnostics => RAISE.invalidArgumentFault(_render_failure(boundary, diagnostics)),
       identity
     )
