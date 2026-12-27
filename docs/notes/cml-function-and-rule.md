@@ -30,11 +30,20 @@ two notes differ, the CNCF note is newer for the model.
 - A Constraint or Guideline that is false gives its reason. Functions of the other
   kinds give a reason too.
 - Compatibility is not considered, because rules are not in operation yet.
+- Every RULE is written in a RULESET, as a SERVICE is in a COMPONENT. A RULE outside a
+  RULESET is an error.
+- A RULESET has no version of its own. Its version is that of the Component.
+- The path of a rule follows the nesting and is written as the path of an Operation is,
+  for example `/event-component/registration/within-capacity`. A row of a decision table
+  is pointed to by its name, for example `.../rows/gold`.
+- The ID of a rule is a UniversalId of goldenport-core. A Cozy tool generates it once and
+  writes it into the CML.
 
-## Proposed CML form
+## CML form
 
-FUNCTION and RULE are separate sections. A RULE refers to a Function by name, or
-holds a body that only it uses.
+The nesting of RULESET and RULE is decided. **Proposed:** FUNCTION stays outside a RULESET,
+so that rules in several RuleSets can use one Function. A RULE refers to a Function by
+name, or holds a body that only it uses.
 
 ```text
 # FUNCTION
@@ -51,10 +60,15 @@ holds a body that only it uses.
 | book   | Book | 1            |
 | source | Book | 1            |
 
-# RULE
+# RULESET
 
-## PublishedAfterSource
+## publication
 
+### RULE
+
+#### PublishedAfterSource
+
+- ID :: cncf-rule-rule-1798186712345-3kTMd9XzQ1vRb7LwYp2HsA
 - KIND :: constraint
 - PREMISE :: book : Book
 - PREMISE :: source : Book
@@ -63,18 +77,35 @@ holds a body that only it uses.
 - FUNCTION :: publishedAfterSource(book, source)
 ```
 
-Giving both a reference and a body, or neither, is an error. The section names
-and properties are proposals until P114-04 is accepted.
+Giving both a reference and a body, or neither, is an error. The other
+properties are proposals until P114-04 is accepted.
+
+## Identifier and path of a rule
+
+An error that a rule causes names the rule by its ID and its path. For Cozy this means:
+
+- A command of Cozy finds rules without an ID, generates one for each and writes it into
+  the CML. The author keeps the changed file. Nobody writes an ID by hand.
+- A build does not generate an ID, because each build would make a new one. The ID stays
+  when a rule is renamed, moved or changed.
+- **Proposed:** a missing, malformed or duplicate ID is an error in generation. A copied
+  RULE is the likely cause of a duplicate. CNCF checks the same when it loads a RuleSet.
+- **Proposed:** two RULESETs with one name in a Component, or two rules with one name in a
+  RULESET, are an error after normalization of the names.
+- The generated RuleSet has the ID, path and Component version of each rule. The path uses
+  the existing normalization of Component and Operation names.
+- **Proposed:** a Function has a path, `/<component>/<function>`, and no ID.
 
 ## Work for Cozy
 
-1. **Parse** FUNCTION and RULE into the CML semantic model, keeping source
+1. **Parse** FUNCTION, RULESET and RULE into the CML semantic model, keeping source
    locations.
 2. **Check** names, types, multiplicity, the result type for each kind, table
    columns, and references to a Function.
 3. **Generate** Scala that builds the CNCF RuleSet, with each expression as
    compiled code. No second form for execution is generated.
 4. **Report** an unsupported construct during generation, with its CML position.
+5. **Write** a generated ID into each RULE that has none, by a separate command.
 
 ## Evaluation result and reason
 
@@ -131,6 +162,18 @@ From reading the source at `722119c`; nothing was run.
   Function need the same type information, so Phase 99 should use that model, not
   add another.
 
+## Points where the CML grammar note differs
+
+[CML Grammar (Latest)](cml-grammar-latest.md) was written before these decisions. It is not
+changed here, and P99-02 aligns it with the implementation.
+
+- It names a top-level `# RULE` as a target that is not implemented. RULESET replaces it.
+- It lists nine `rule.kind` values, such as `validation`, `guard`, `policy` and `workflow`,
+  and puts calculation under `derivation`. The standard rule model has four kinds. Guards
+  and workflow rules belong to state machines and workflows. How the note keeps its
+  BoK-level classification without the same name is open.
+- Its structured form has `STATEMENT` and `APPLIES_TO`, which the proposal above does not.
+
 ## Missing values: CCL and unknown
 
 CCL has no null. An absent value is expressed by multiplicity, and the author has
@@ -154,7 +197,9 @@ suggests the former. This is P114-04.l.
 | Question | Settled by |
 | --- | --- |
 | Default expression language and the first alternative (proposal: CCL, then FEEL) | P114-04 |
-| Section names, premises across objects and triples, and inline bodies | P114-04 |
+| FUNCTION outside a RULESET, premises across objects and triples, and inline bodies | P114-04 |
+| How Cozy on Scala 2.12 generates a UniversalId, which goldenport-core defines on Scala 3 | P114-04, Phase 99 |
+| How a table row gets its name in CML | P114-04 |
 | How a Conclusion holds the reason, and how the position of a condition is named | P114-04 |
 | How one checked CCL library serves Cozy on Scala 2.12 and CNCF on Scala 3 | P114-04, Phase 99 |
 | How a Component declares the Entities and attributes that become Ideas. If this is written in CML, Cozy needs a separate item | CNCF P114-11 |

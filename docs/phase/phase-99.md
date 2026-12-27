@@ -24,7 +24,8 @@ needs the goldenport-core release that holds Determination.
 
 ## Scope
 
-- FUNCTION and RULE in the CML grammar and semantic model.
+- FUNCTION, RULESET and RULE in the CML grammar and semantic model.
+- A command that generates the ID of a rule once and writes it into the CML.
 - The first implementation of the default expression language, as far as functions,
   rules and table cells need it.
 - Checking with source positions.
@@ -60,8 +61,9 @@ needs the goldenport-core release that holds Determination.
 1. P99-01 — Write the fixtures: a Constraint and a Guideline sharing one
    Function, a Calculation, a Derivation, and a table with default rows. Map them
    to the grammar proposal and return the findings to P114-04.
-2. P99-02 — Parse FUNCTION and RULE and check names, types, multiplicity, result
-   types and table columns.
+2. P99-02 — Parse FUNCTION, RULESET and RULE. Check names, IDs, types,
+   multiplicity, result types and table columns. Provide the command that writes IDs,
+   and align the CML grammar note.
 3. P99-03 — Implement the accepted core of the default expression language and its
    checks, with a stable position for each condition.
 4. P99-04 — Generate Scala that builds the RuleSet, and compile it in a consumer

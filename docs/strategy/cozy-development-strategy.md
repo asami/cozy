@@ -7,7 +7,7 @@ Status: active
 
 ## Functions and rules in CML — planned — 2026-12-25
 
-[Phase 99](../phase/phase-99.md) / [checklist](../phase/phase-99-checklist.md), DEV-046, adds FUNCTION and RULE to CML and generates Scala that builds the CNCF standard rule model. A Rule is a Function and Metadata. The Phase waits for the specification in CNCF P114-04 and changes no existing Phase or priority. See the [note](../notes/cml-function-and-rule.md).
+[Phase 99](../phase/phase-99.md) / [checklist](../phase/phase-99-checklist.md), DEV-046, adds FUNCTION, RULESET and RULE to CML and generates Scala that builds the CNCF standard rule model. A Rule is a Function and Metadata. The Phase waits for the specification in CNCF P114-04 and changes no existing Phase or priority. See the [note](../notes/cml-function-and-rule.md).
 
 ## Textus component initialization — planned — 2026-12-14
 
