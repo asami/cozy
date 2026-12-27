@@ -268,7 +268,7 @@ Main flow:
 
 Success:
 
-- Terms behave as knowledge hubs.
+- Terms behave as entry points to related knowledge.
 - RDF graph and triples view can be reached from dashboard, category, and term
   contexts.
 

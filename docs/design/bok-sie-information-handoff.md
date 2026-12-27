@@ -119,8 +119,8 @@ operation, manual, or usage data.
 ```json
 {
   "schemaVersion": "sie.provenance.v1",
-  "projection": "nict-knowledgehub",
-  "projectRef": "nict-knowledgehub",
+  "projection": "example-project",
+  "projectRef": "example-project",
   "producer": "textus-semantic-integration-engine",
   "generatedAt": "2026-07-13T00:00:00Z"
 }
@@ -134,7 +134,7 @@ is stale handoff evidence. Missing identity evidence makes freshness unknown.
 ```json
 {
   "schemaVersion": "sie.information-schema.v1",
-  "projection": "nict-knowledgehub",
+  "projection": "example-project",
   "informationSchemas": [
     {
       "name": "knowledge-item-information-v1",
@@ -157,7 +157,7 @@ compatibility input where the existing RDF viewer already accepts them.
 ```json
 {
   "schemaVersion": "sie.information-instances.v1",
-  "projection": "nict-knowledgehub",
+  "projection": "example-project",
   "instances": [
     {
       "id": "knowledge-item-001",
@@ -168,7 +168,7 @@ compatibility input where the existing RDF viewer already accepts them.
       "category": "technology",
       "termRefs": ["technology:knowledge-item"],
       "scenarioRefs": ["scenario:knowledge-review"],
-      "projectRefs": ["nict-knowledgehub"],
+      "projectRefs": ["example-project"],
       "tags": ["technology.sie"]
     }
   ]

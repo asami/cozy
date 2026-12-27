@@ -12,7 +12,7 @@ Term Hub, and RDF Information View surfaces.
 
 ## Core Concepts
 
-- **Term**: The primary BoK knowledge hub. SmartDox owns term source parsing and
+- **Term**: The primary entry point to BoK knowledge. SmartDox owns term source parsing and
   emits `metadata/glossary/terms.json`.
 - **Scenario**: A flow or pattern of "koto" knowledge. Cozy/Kaleidox owns
   scenario semantics after SmartDox parses source documents into Dox.
