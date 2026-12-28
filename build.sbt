@@ -44,7 +44,7 @@ organization := "org.simplemodeling"
 
 name := "cozy"
 
-version := "0.3.8"
+version := "0.3.9"
 
 // Generated-project defaults. Keep every scaffolded version here so release
 // preparation has one authoritative inventory.
@@ -54,15 +54,15 @@ lazy val sbtCozyVersion = "0.1.18"
 
 lazy val scaffoldScalaVersion = "3.3.8"
 
-lazy val scaffoldCozyVersion = "0.3.8"
+lazy val scaffoldCozyVersion = "0.3.9"
 
 lazy val scaffoldInitialVersion = "0.0.1"
 
 lazy val scaffoldTextusUserAccountVersion = "0.1.4"
 
-lazy val cncfVersion = "0.5.10"
+lazy val cncfVersion = "0.5.11"
 
-lazy val simpleModelingModelVersion = "0.2.2"
+lazy val simpleModelingModelVersion = "0.2.3"
 
 lazy val cncfCollaboratorApiVersion = "0.2.0"
 
@@ -123,7 +123,7 @@ libraryDependencies += "org.smartdox" %% "smartdox" % "2.4.19"
 libraryDependencies += "org.goldenport" %% "kaleidox" % "0.6.20"
 
 val simplemodelerVersion =
-  sys.props.getOrElse("simplemodeler.version", sys.env.getOrElse("SIMPLEMODELER_VERSION", "1.1.31"))
+  sys.props.getOrElse("simplemodeler.version", sys.env.getOrElse("SIMPLEMODELER_VERSION", "1.1.32"))
 
 libraryDependencies ++= {
   validateCozySimpleModelerDevelopment.value
@@ -519,6 +519,7 @@ lazy val nestedValueCodecFixture = (project in file("src/test/fixtures/nested-va
     resolvers := (root / resolvers).value,
     libraryDependencies ++= Seq(
       "org.goldenport" %% "goldenport-cncf" % cncfVersion,
+      "org.simplemodeling" %% "simplemodeling-model" % simpleModelingModelVersion,
       "io.circe" %% "circe-generic" % "0.14.3",
       "io.circe" %% "circe-parser" % "0.14.3",
       "org.scalatest" %% "scalatest" % "3.2.19" % Test,
@@ -555,9 +556,13 @@ lazy val salesOrderCqrsFixture = (project in file("src/test/fixtures/sales-order
     publish / skip := true,
     cozyWireStandardPublishTasks := false,
     cozyDelegateProjectDir := Some((root / baseDirectory).value),
+    cozyDelegateCommand := Seq(
+      "cozy", s"--compatibility-catalog=${cozyRuntimeCatalogSource((root / baseDirectory).value).getAbsolutePath}"
+    ),
     resolvers := (root / resolvers).value,
     libraryDependencies ++= Seq(
       "org.goldenport" %% "goldenport-cncf" % cncfVersion,
+      "org.simplemodeling" %% "simplemodeling-model" % simpleModelingModelVersion,
       "io.circe" %% "circe-generic" % "0.14.3",
       "io.circe" %% "circe-parser" % "0.14.3",
       "org.scalatest" %% "scalatest" % "3.2.19" % Test
@@ -626,9 +631,13 @@ lazy val salesOrderDisplayV2Fixture = (project in file("src/test/fixtures/sales-
     publish / skip := true,
     cozyWireStandardPublishTasks := false,
     cozyDelegateProjectDir := Some((root / baseDirectory).value),
+    cozyDelegateCommand := Seq(
+      "cozy", s"--compatibility-catalog=${cozyRuntimeCatalogSource((root / baseDirectory).value).getAbsolutePath}"
+    ),
     resolvers := (root / resolvers).value,
     libraryDependencies ++= Seq(
       "org.goldenport" %% "goldenport-cncf" % cncfVersion,
+      "org.simplemodeling" %% "simplemodeling-model" % simpleModelingModelVersion,
       "io.circe" %% "circe-generic" % "0.14.3",
       "io.circe" %% "circe-parser" % "0.14.3",
       "org.scalatest" %% "scalatest" % "3.2.19" % Test
