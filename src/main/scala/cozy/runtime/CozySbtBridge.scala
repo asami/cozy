@@ -213,7 +213,8 @@ private[cozy] object CozySbtBridge {
     CozyDevelopmentRuntimeManifest.write(
       projectRoot = _required_path(args.toList, "project-dir"),
       runtimeClasspathFile = _required_path(args.toList, "runtime-classpath-file"),
-      output = _required_path(args.toList, "save")
+      output = _required_path(args.toList, "save"),
+      cmlSourceDir = _path(args.toList, "cml-source-dir")
     )
 
   private def _write_component_source_archive(args: Vector[String]): Unit =
@@ -545,9 +546,11 @@ private[cozy] object CozySbtBridge {
     }
 
   private def _required_path(args: List[String], key: String): Path =
+    _path(args, key).getOrElse(RAISE.invalidArgumentFault(s"Missing --${key}"))
+
+  private def _path(args: List[String], key: String): Option[Path] =
     CozyCliArgs.parse(spec.Parameter.propertyFileOption(key))(_normalize_property(args, key)).
-      pathProperty(key).
-      getOrElse(RAISE.invalidArgumentFault(s"Missing --${key}"))
+      pathProperty(key)
 
   private def _required_value(args: List[String], key: String): String =
     _option(args, key).getOrElse(RAISE.invalidArgumentFault(s"Missing --${key}"))

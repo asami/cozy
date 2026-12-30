@@ -3,6 +3,7 @@ package cozy.archive
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
 import scala.collection.JavaConverters._
+import scala.util.control.NonFatal
 
 import cozy.compatibility.CarMetadataCompatibility
 import cozy.config.CozyProjectYamlConfig
@@ -23,6 +24,7 @@ import play.api.libs.json.{JsArray, JsObject, Json}
  */
 private[cozy] object CozyDevelopmentRuntimeManifest {
   val FILE_NAME = "car-runtime-manifest.json"
+  val MANIFEST_IDENTITY = s"target/cncf.d/$FILE_NAME"
   val SCHEMA_VERSION = "cncf.car-development-runtime-manifest.v2"
   val SOURCE_KIND = "development-directory"
   val RUNTIME_CLASSPATH_IDENTITY = "target/cncf.d/runtime-classpath.txt"
@@ -33,12 +35,31 @@ private[cozy] object CozyDevelopmentRuntimeManifest {
   def write(
     projectRoot: Path,
     runtimeClasspathFile: Path,
-    output: Path
+    output: Path,
+    cmlSourceDir: Option[Path] = None
   ): Unit = {
     val projectroot = projectRoot.toAbsolutePath.normalize()
+    val outputpath = output.toAbsolutePath.normalize()
+    Files.deleteIfExists(outputpath)
+    val config = CozyProjectYamlConfig.loadProjectConfig(projectroot)
+    val generated = CozyArchivePackager._has_cml_sources(projectroot, config, cmlSourceDir)
+    val abiidentity = if (generated) CozyCarAbiManifest.GENERATED_IDENTITY else ABI_MANIFEST_IDENTITY
+    val abipath = projectroot.resolve(abiidentity)
     val classpath = _require_evidence_file(projectroot, runtimeClasspathFile, RUNTIME_CLASSPATH_IDENTITY)
     val metadata = CozyProjectYamlConfig.loadProjectMetadata(projectroot)
     val contract = CarMetadataCompatibility.requireValidDevelopmentCarProject(metadata)
+    val declaredcoordinate = CozyComponentReleaseCoordinateCodec.fromProjectMetadata(metadata, "development-runtime-project")
+    val generatedabi =
+      if (generated) {
+        try Some(CozyCarAbiManifest.createGenerated(
+          CozyArchivePackager._development_model_metadata(projectroot), declaredcoordinate, CozyCarAbiManifest.dependencies(config)
+        )) catch {
+          case NonFatal(error) =>
+            Files.deleteIfExists(abipath)
+            throw error
+        }
+      } else
+        None
     val descriptoroutput = projectroot.resolve(COMPONENT_DESCRIPTOR_IDENTITY)
     CozyArchivePackager._write_development_component_descriptor(projectroot, descriptoroutput)
     val generateddescriptor = _require_evidence_file(
@@ -49,14 +70,13 @@ private[cozy] object CozyDevelopmentRuntimeManifest {
     val schemaversion = _descriptor_schema(generateddescriptor)
     val descriptoridentity = COMPONENT_DESCRIPTOR_IDENTITY
     val descriptor = generateddescriptor
-    val abi = _require_evidence_file(
-      projectroot,
-      projectroot.resolve(ABI_MANIFEST_IDENTITY),
-      ABI_MANIFEST_IDENTITY
-    )
     val coordinate = _coordinate(descriptor)
-    _require_project_coordinate(metadata, coordinate)
-    _require_abi_coordinate(abi, coordinate)
+    CozyComponentReleaseCoordinateCodec.requireExact(declaredcoordinate, coordinate.coordinate, "development-runtime-project")
+    if (!generated) {
+      val abi = _require_evidence_file(projectroot, abipath, abiidentity)
+      val json = _read_json(abi, abiidentity)
+      CozyCarAbiManifest._validate_source_manifest(json, coordinate.coordinate, abiidentity)
+    }
     val componentknowledge = CozyComponentKnowledgeCarrier.fromProject(projectroot, coordinate.coordinate).map { carrier =>
       val output = projectroot.resolve(COMPONENT_KNOWLEDGE_IDENTITY)
       carrier.copyTo(output)
@@ -78,7 +98,7 @@ private[cozy] object CozyDevelopmentRuntimeManifest {
     ) ++ componentknowledge.toVector.map { _ =>
       _evidence_entry(COMPONENT_KNOWLEDGE_IDENTITY)
     } ++ Vector(
-      _evidence_entry(ABI_MANIFEST_IDENTITY)
+      _evidence_entry(abiidentity)
     )
     val manifest = Json.obj(
       "schemaVersion" -> schemaversion,
@@ -98,9 +118,8 @@ private[cozy] object CozyDevelopmentRuntimeManifest {
       ),
       "evidence" -> JsArray(evidence)
     )
-    val outputpath = output.toAbsolutePath.normalize()
-    Option(outputpath.getParent).foreach(Files.createDirectories(_))
-    Files.writeString(outputpath, Json.prettyPrint(manifest) + "\n", StandardCharsets.UTF_8)
+    generatedabi.foreach(CozyCarAbiManifest.writeGenerated(abipath, _))
+    CozyCarAbiManifest.writeGenerated(outputpath, Json.prettyPrint(manifest) + "\n")
   }
 
   private final case class Coordinate(
@@ -127,22 +146,6 @@ private[cozy] object CozyDevelopmentRuntimeManifest {
   private def _coordinate(path: Path): Coordinate = {
     val json = _read_json(path, COMPONENT_DESCRIPTOR_IDENTITY)
     Coordinate(CozyComponentReleaseCoordinateCodec.readComponent(json, COMPONENT_DESCRIPTOR_IDENTITY))
-  }
-
-  private def _require_abi_coordinate(path: Path, coordinate: Coordinate): Unit = {
-    val json = _read_json(path, ABI_MANIFEST_IDENTITY)
-    CozyCarAbiManifest._validate_source_manifest(json, coordinate.coordinate, ABI_MANIFEST_IDENTITY)
-  }
-
-  private def _require_project_coordinate(
-    metadata: CozyProjectYamlConfig.Config,
-    coordinate: Coordinate
-  ): Unit = {
-    CozyComponentReleaseCoordinateCodec.requireExact(
-      CozyComponentReleaseCoordinateCodec.fromProjectMetadata(metadata, "development-runtime-project"),
-      coordinate.coordinate,
-      "development-runtime-project"
-    )
   }
 
   private def _require_evidence_file(root: Path, path: Path, identity: String): Path = {

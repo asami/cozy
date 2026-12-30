@@ -7,7 +7,7 @@ import java.util.zip.{ZipEntry, ZipFile, ZipOutputStream}
 import scala.collection.JavaConverters._
 import cozy.compatibility.CarMetadataCompatibility
 import cozy.config.CozyProjectYamlConfig
-import cozy.modeler.GenerationProvenance
+import cozy.modeler.{CmlModelMetadata, GenerationProvenance}
 import org.scalacheck.{Gen, Prop, Test}
 import org.scalatest.GivenWhenThen
 import org.scalatest.matchers.should.Matchers
@@ -281,6 +281,10 @@ final class CozySourceBuildPackagingSpec extends AnyWordSpec with Matchers with 
 
   private def _provenance(root: Path, cozyversion: String = "0.3.3-SNAPSHOT"): Path = {
     val source = _write(root.resolve("src/main/cozy/sample.cml"), "component SourceFixture\n")
+    CmlModelMetadata.write(
+      source, root.resolve("target/cozy/model-metadata.json"), root.resolve("target/cozy/model-metadata.yaml"),
+      "src/main/cozy/sample.cml", "concept"
+    )
     _write(root.resolve("target/generated/fixture/Generated.scala"), "package fixture\nfinal class Generated\n")
     val sourceinput = GenerationProvenance.captureSourceInput(source, "src/main/cozy/sample.cml").fold(errors => fail(errors.toString), identity)
     GenerationProvenance.write(root, sourceinput, GenerationProvenance.Inputs(

@@ -14,7 +14,7 @@ import cozy.compatibility.{
   GenerationPairEvidence,
   GenerationPairStatus
 }
-import cozy.modeler.GenerationProvenance
+import cozy.modeler.{CmlModelMetadata, GenerationProvenance}
 import cozy.scaffold.CozyScaffold
 import org.scalatest.GivenWhenThen
 import org.scalatest.matchers.should.Matchers
@@ -627,6 +627,10 @@ final class CozyArchivePackagerCv06Spec
     val source = _write(
       dir.resolve("src/main/cozy/sample.cml"),
       "component Sample\n"
+    )
+    CmlModelMetadata.write(
+      source, dir.resolve("target/cozy/model-metadata.json"), dir.resolve("target/cozy/model-metadata.yaml"),
+      "src/main/cozy/sample.cml", "concept"
     )
     _write(
       dir.resolve("target/scala-3.3.8/src_managed/main/domain/Sample.scala"),

@@ -1,9 +1,10 @@
 package cozy.archive
 
 import org.goldenport.RAISE
+import cozy.config.CozyProjectYamlConfig
 import play.api.libs.json._
 import java.nio.charset.StandardCharsets
-import java.nio.file.{Files, Path}
+import java.nio.file.{Files, Path, StandardCopyOption}
 import scala.util.Try
 
 /*
@@ -12,7 +13,9 @@ import scala.util.Try
  * @author  ASAMI, Tomoharu
  */
 private[cozy] object CozyCarAbiManifest {
+  val GENERATED_IDENTITY = "target/cozy/abi-manifest.json"
   private val _model_metadata_schema = "cozy.cml.model-metadata.v1"
+  private val _abi_type_kinds = Set("value", "datatype", "powertype", "statemachine")
 
   final case class Dependency(
     identity: CozyComponentReleaseCoordinateCodec.Identity,
@@ -30,6 +33,37 @@ private[cozy] object CozyCarAbiManifest {
       Dependency(CozyComponentReleaseCoordinateCodec.admitIdentity(namespace, id, "car-abi-dependency"), abiRange)
   }
 
+  def dependencies(config: CozyProjectYamlConfig.Config): Vector[Dependency] =
+    config.indexedMapsUnder("packaging.car.abi.dependencies").map { dependency =>
+      Dependency(
+        dependency.getOrElse("namespace", ""),
+        dependency.getOrElse("id", ""),
+        dependency.getOrElse("abiRange", dependency.getOrElse("abi_range", ""))
+      )
+    }
+
+  def createGenerated(
+    paths: Vector[Path],
+    coordinate: CozyComponentReleaseCoordinateCodec.Coordinate,
+    dependencies: Vector[Dependency]
+  ): String = {
+    if (paths.isEmpty)
+      RAISE.invalidArgumentFault(s"CML CAR '${coordinate.qualifiedId}' requires generated model metadata for the ABI manifest.")
+    create(paths, coordinate, dependencies)
+  }
+
+  def writeGenerated(path: Path, content: String): Unit = {
+    val parent = path.getParent
+    Files.createDirectories(parent)
+    val temporary = Files.createTempFile(parent, ".cozy-evidence-", ".json")
+    try {
+      Files.writeString(temporary, content, StandardCharsets.UTF_8)
+      Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+    } finally {
+      Files.deleteIfExists(temporary)
+    }
+  }
+
   def create(
     paths: Vector[Path],
     coordinate: CozyComponentReleaseCoordinateCodec.Coordinate,
@@ -38,7 +72,7 @@ private[cozy] object CozyCarAbiManifest {
     val metadata = paths.map(_metadata)
     val services = _merge_by_name(metadata.flatMap(_services), "service")
     val operations = _merge_operations(metadata.flatMap(_operations))
-    val types = _merge_by_name(metadata.flatMap(_types), "type")
+    val types = _public_types(metadata.flatMap(_types))
     val entities = _merge_by_name(metadata.flatMap(_entities), "entity")
     val abidependencies = _merge_dependencies(dependencies)
     Json.prettyPrint(Json.obj(
@@ -124,9 +158,14 @@ private[cozy] object CozyCarAbiManifest {
   }
 
   private def _services(metadata: JsValue): Vector[JsObject] =
-    (metadata \ "surface" \ "component" \ "services").asOpt[JsArray].map(_.value.toVector).getOrElse(Vector.empty).map { service =>
+    _model_services(metadata).map { service =>
       Json.obj("name" -> _required_string(service, "name", "service"))
     }
+
+  private def _model_services(metadata: JsValue): Vector[JsValue] = {
+    val component = (metadata \ "surface" \ "component").as[JsObject]
+    _array(component, "services", "component", allowMissing = component.keys.isEmpty)
+  }
 
   private def _metadata(path: Path): JsValue = {
     val json = Try(Json.parse(Files.readString(path, StandardCharsets.UTF_8))).
@@ -134,16 +173,15 @@ private[cozy] object CozyCarAbiManifest {
     val schema = (json \ "schema").asOpt[String].getOrElse("")
     if (schema != _model_metadata_schema)
       RAISE.invalidArgumentFault(s"CML model metadata ${path} must declare schema '${_model_metadata_schema}', but was '${schema}'.")
+    if ((json \ "modelElements").asOpt[JsArray].isEmpty || (json \ "surface" \ "component").asOpt[JsObject].isEmpty)
+      RAISE.invalidArgumentFault(s"CML model metadata ${path} must declare modelElements and surface.component.")
     json
   }
 
   private def _operations(metadata: JsValue): Vector[JsObject] = {
-    val services = (metadata \ "surface" \ "component" \ "services").asOpt[JsArray].
-      map(_.value.toVector).
-      getOrElse(Vector.empty)
-    services.flatMap { service =>
+    _model_services(metadata).flatMap { service =>
       val servicename = _required_string(service, "name", "service")
-      (service \ "operations").asOpt[JsArray].map(_.value.toVector).getOrElse(Vector.empty).map(_operation(servicename, _))
+      _array(service, "operations", s"service '${servicename}'").map(_operation(servicename, _))
     }
   }
 
@@ -163,15 +201,34 @@ private[cozy] object CozyCarAbiManifest {
 
   private def _types(metadata: JsValue): Vector[JsObject] =
     (metadata \ "modelElements").asOpt[JsArray].map(_.value.toVector).getOrElse(Vector.empty).
-      filterNot(x => (x \ "kind").asOpt[String].contains("entity")).
-      map { modelelement =>
+      flatMap { modelelement =>
         val name = _required_string(modelelement, "name", "type")
-        Json.obj(
-          "name" -> name,
-          "kind" -> _canonical_type_kind(_required_string(modelelement, "kind", s"type '${name}'")),
-          "fields" -> JsArray(_fields(modelelement, s"type '${name}'"))
-        )
+        val kind = _canonical_type_kind(_required_string(modelelement, "kind", s"type '${name}'"))
+        if (_abi_type_kinds.contains(kind))
+          Some(Json.obj(
+            "name" -> name,
+            "kind" -> kind,
+            "fields" -> JsArray(_fields(modelelement, s"type '${name}'"))
+          ))
+        else if (kind == "entity")
+          None
+        else
+          RAISE.invalidArgumentFault(s"CML model metadata declares unknown ABI type kind '${kind}' for '${name}'.")
       }
+
+  private def _public_types(types: Vector[JsObject]): Vector[JsObject] = {
+    val values = types.collect {
+      case value if (value \ "kind").as[String] == "value" => (value \ "name").as[String]
+    }.toSet
+    // State-machine metadata can include a fieldless declaration named after
+    // its context value. The value supplies that name's public data shape.
+    val publictypes = types.filterNot { value =>
+      (value \ "kind").as[String] == "statemachine" &&
+        (value \ "fields").as[JsArray].value.isEmpty &&
+        values.contains((value \ "name").as[String])
+    }
+    _merge_by_name(publictypes, "type")
+  }
 
   private def _canonical_type_kind(p: String): String =
     p.trim.toLowerCase(java.util.Locale.ROOT) match {
@@ -191,7 +248,7 @@ private[cozy] object CozyCarAbiManifest {
       }
 
   private def _fields(modelelement: JsValue, owner: String): Vector[JsObject] =
-    (modelelement \ "fields").asOpt[JsArray].map(_.value.toVector).getOrElse(Vector.empty).map { field =>
+    _array(modelelement, "fields", owner).map { field =>
       val name = _required_string(field, "name", owner)
       val typename = _required_string(field, "type", s"${owner} field '${name}'")
       val multiplicity = _required_string(field, "multiplicity", s"${owner} field '${name}'")
@@ -209,6 +266,13 @@ private[cozy] object CozyCarAbiManifest {
   private def _required_string(value: JsValue, key: String, owner: String): String =
     (value \ key).asOpt[String].map(_.trim).filter(_.nonEmpty).
       getOrElse(RAISE.invalidArgumentFault(s"CML model metadata ${owner} must declare non-empty '${key}'."))
+
+  private def _array(value: JsValue, key: String, owner: String, allowMissing: Boolean = false): Vector[JsValue] =
+    (value \ key).toOption match {
+      case Some(JsArray(values)) => values.toVector
+      case None if allowMissing => Vector.empty
+      case _ => RAISE.invalidArgumentFault(s"CML model metadata ${owner} must declare array '${key}'.")
+    }
 
   private def _merge_by_name(values: Vector[JsObject], kind: String): Vector[JsObject] =
     values.foldLeft(Vector.empty[JsObject]) { (z, value) =>

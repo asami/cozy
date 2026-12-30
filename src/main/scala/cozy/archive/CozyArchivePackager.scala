@@ -15,6 +15,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
 import java.util.zip.{ZipEntry, ZipFile, ZipOutputStream}
 import scala.util.Try
+import scala.util.control.NonFatal
 import scala.collection.JavaConverters._
 import scala.sys.process._
 
@@ -96,6 +97,11 @@ private[cozy] object CozyArchivePackager {
     val mainjar = _required_path(args, "main-jar")
     val projectdir = Some(_required_path(args, "project-dir"))
     val config = _project_config(projectdir)
+    val generatedproject = _has_cml_sources(projectdir.get, config, _path(args, "cml-source-dir"))
+    val generatedabi = projectdir.get.resolve(CozyCarAbiManifest.GENERATED_IDENTITY)
+    val abioutput = _path(args, "abi-manifest-output")
+    if (generatedproject && abioutput.exists(_ != generatedabi))
+      RAISE.invalidArgumentFault(s"CML CAR ABI output must be $generatedabi.")
     val sourceproperties = _parsed(args).request.properties
     val projectmetadata = CozySourceBuildPackaging.project(
       _project_metadata(projectdir),
@@ -128,7 +134,6 @@ private[cozy] object CozyArchivePackager {
     val outputversion = _required_value(args, "version")
     CozyComponentReleaseCoordinateCodec.requireProjection(coordinate.version, outputversion, "version", "package-car")
     val releaseoutput = !_is_snapshot_version(outputversion)
-    val generatedproject = _has_cml_sources(projectdir)
     if (releaseoutput && generatedproject) {
       acceptanceoverride match {
         case Some((evidence, executingcozyversion)) =>
@@ -212,7 +217,16 @@ private[cozy] object CozyArchivePackager {
       val webdir = _path(args, "web-dir").orElse(projectdir.map(_.resolve("src/main/web")).filter(Files.isDirectory(_)))
       val webinfdescriptors = _web_inf_descriptors(args, projectdir, config)
       val assemblydescriptor = _path(args, "assembly-descriptor").orElse(cardir.map(_.resolve("assembly-descriptor.yaml")).filter(Files.isRegularFile(_)))
-      val modelmetadata = _paths(args, "model-metadata")
+      val suppliedmetadata = _paths(args, "model-metadata")
+      val modelmetadata =
+        if (generatedproject) {
+          val installed = _development_model_metadata(projectdir.get)
+          if (suppliedmetadata.nonEmpty &&
+              (suppliedmetadata.size != installed.size || suppliedmetadata.toSet != installed.toSet))
+            RAISE.invalidArgumentFault("CML CAR --model-metadata must identify the installed target/cozy metadata set.")
+          installed
+        }
+        else suppliedmetadata
       val name = _required_value(args, "name")
       val version = _required_value(args, "version")
       CozyComponentReleaseCoordinateCodec.requireProjection(coordinate.mavenArtifactId, name, "name", "package-car")
@@ -228,36 +242,46 @@ private[cozy] object CozyArchivePackager {
       val extensionmap = packagemetadata.extensions ++ _string_map(args, "extensions")
       val configmap = config.mapUnder("project.component.config") ++ _string_map(args, "config")
       val entities = _entity_descriptors(args)
-      val componentstylesnapshot = _component_style_snapshot(modelmetadata)
+      val abidependencies = CozyCarAbiManifest.dependencies(config)
+      val (componentstylesnapshot, generatedabicontent) =
+        if (generatedproject) {
+          try {
+            val style = _component_style_snapshot(modelmetadata)
+            style -> Some(CozyCarAbiManifest.createGenerated(modelmetadata, coordinate, abidependencies))
+          } catch {
+            case NonFatal(error) =>
+              Files.deleteIfExists(projectdir.get.resolve(CozyDevelopmentRuntimeManifest.MANIFEST_IDENTITY))
+              throw error
+          }
+        } else {
+          _component_style_snapshot(modelmetadata) -> None
+        }
       val cmlprojection = componentstylesnapshot.nonEmpty
       _require_project_style_authority_free(projectmetadata)
       if (cmlprojection && (extensionmap.contains("componentDescriptorJson") || _source_component_descriptor(cardir).nonEmpty))
         RAISE.invalidArgumentFault("CML component style snapshot cannot be overridden by component-descriptor.json or componentDescriptorJson.")
       if (cmlprojection)
         _require_mode_free_component_config(configmap)
-      val abidependencies = config.indexedMapsUnder("packaging.car.abi.dependencies").map { dependency =>
-        CozyCarAbiManifest.Dependency(
-          dependency.getOrElse("namespace", ""),
-          dependency.getOrElse("id", ""),
-          dependency.getOrElse("abiRange", dependency.getOrElse("abi_range", ""))
-        )
-      }
-      val abimanifest = _path(args, "abi-manifest").orElse(_source_abi_manifest(cardir)).map { path =>
-        _validate_abi_manifest_coordinate(path, coordinate)
-        path
-      }.getOrElse {
-        val content =
-          if (modelmetadata.nonEmpty)
-            CozyCarAbiManifest.create(modelmetadata, coordinate, abidependencies)
-          else if (_has_cml_sources(projectdir))
-            RAISE.invalidArgumentFault(
-              s"CML CAR '${name}' requires generated model metadata when no explicit or source-managed ABI manifest is available."
-            )
-          else
-            _abi_manifest_json(coordinate, entities, abidependencies)
-        _write_temp(projectdir, "abi-manifest", content)
-      }
-      _path(args, "abi-manifest-output").foreach(path => _write_text(path, Files.readString(abimanifest, StandardCharsets.UTF_8)))
+      val explicitabi = _path(args, "abi-manifest")
+      val abimanifest =
+        generatedabicontent match {
+          case Some(content) =>
+            if (explicitabi.nonEmpty)
+              RAISE.invalidArgumentFault("CML CAR ABI is derived from generated model metadata and cannot use --abi-manifest.")
+            _write_temp(projectdir, "abi-manifest", content)
+          case None =>
+            explicitabi.orElse(_source_abi_manifest(cardir)).map { path =>
+              _validate_abi_manifest_coordinate(path, coordinate)
+              path
+            }.getOrElse {
+              val content =
+                if (modelmetadata.nonEmpty) CozyCarAbiManifest.create(modelmetadata, coordinate, abidependencies)
+                else _abi_manifest_json(coordinate, entities, abidependencies)
+              _write_temp(projectdir, "abi-manifest", content)
+            }
+        }
+      if (!generatedproject)
+        abioutput.foreach(path => _write_text(path, Files.readString(abimanifest, StandardCharsets.UTF_8)))
       val componentdescriptor = componentstylesnapshot.map { snapshot =>
         _write_temp(
           projectdir,
@@ -342,6 +366,8 @@ private[cozy] object CozyArchivePackager {
           case None =>
             _write_car_(mainjar)
         }
+        if (generatedproject)
+          CozyCarAbiManifest.writeGenerated(generatedabi, Files.readString(abimanifest, StandardCharsets.UTF_8))
       } finally {
         temporaryinputs.foreach(Files.deleteIfExists(_))
       }
@@ -794,16 +820,30 @@ private[cozy] object CozyArchivePackager {
   private def _source_abi_manifest(cardir: Option[Path]): Option[Path] =
     cardir.map(_.resolve("abi-manifest.json")).filter(Files.isRegularFile(_))
 
-  private def _has_cml_sources(projectdir: Option[Path]): Boolean =
-    projectdir.exists { root =>
-      val sourcedir = root.resolve("src/main/cozy")
-      if (!Files.isDirectory(sourcedir))
-        false
-      else {
-        val stream = Files.walk(sourcedir)
-        try stream.iterator().asScala.exists(path => Files.isRegularFile(path) && path.getFileName.toString.endsWith(".cml"))
-        finally stream.close()
-      }
+  private[archive] def _has_cml_sources(
+    projectRoot: Path,
+    config: CozyProjectYamlConfig.Config,
+    sourceDir: Option[Path]
+  ): Boolean = {
+    val defaultdir = projectRoot.resolve("src/main/cozy")
+    val configureddir = config.value("generation.source_dir").map(_config_path(projectRoot, _))
+    val declaredcml = (defaultdir +: configureddir.toVector).distinct.exists(_contains_cml)
+    sourceDir match {
+      case Some(directory) if _contains_cml(directory) => true
+      case Some(directory) if declaredcml =>
+        RAISE.invalidArgumentFault(s"Selected CML source directory $directory omits the project's declared CML sources.")
+      case Some(_) => false
+      case None => declaredcml
+    }
+  }
+
+  private def _contains_cml(sourcedir: Path): Boolean =
+    if (!Files.isDirectory(sourcedir))
+      false
+    else {
+      val stream = Files.walk(sourcedir)
+      try stream.iterator().asScala.exists(path => Files.isRegularFile(path) && path.getFileName.toString.endsWith(".cml"))
+      finally stream.close()
     }
 
   private def _release_source_policy(projectmetadata: CozyProjectYamlConfig.Config): Option[ComponentReleaseSourceProjection.Policy] = {
@@ -850,7 +890,7 @@ private[cozy] object CozyArchivePackager {
     }
   }
 
-  private def _development_model_metadata(projectroot: Path): Vector[Path] = {
+  private[archive] def _development_model_metadata(projectroot: Path): Vector[Path] = {
     val target = projectroot.resolve("target/cozy")
     val direct = target.resolve("model-metadata.json")
     val nested = target.resolve("model-metadata")
@@ -1262,6 +1302,7 @@ private[cozy] object CozyArchivePackager {
     spec.Parameter.propertyFileOption("save"),
     spec.Parameter.propertyFileOption("main-jar"),
     spec.Parameter.propertyFileOption("project-dir"),
+    spec.Parameter.propertyFileOption("cml-source-dir"),
     spec.Parameter.property("source-cncf-version"),
     spec.Parameter.property("source-cozy-version"),
     spec.Parameter.propertyFileOption("lib-jars"),

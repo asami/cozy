@@ -16,7 +16,7 @@ import org.scalacheck.{Gen, Prop, Test}
 import org.scalatest.GivenWhenThen
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
-import play.api.libs.json.Json
+import play.api.libs.json.{JsArray, JsObject, Json}
 
 /*
  * @since   Jul. 29, 2026
@@ -107,6 +107,109 @@ final class CozyCarRuntimeManifestSpec
         Then("both routes retain one semantically identical schema-3 descriptor")
         Json.parse(Files.readString(development, StandardCharsets.UTF_8)) shouldBe
           Json.parse(_zip_text(archive, "component-descriptor.json"))
+      }
+    }
+
+    "use the same current CML ABI for development evidence and the packaged CAR" in {
+      _with_temp_dir { root =>
+        Given("CML at a configured root with generated metadata and stale ABI files")
+        val classpath = _prepare_development_project(root)
+        _write(root.resolve("project.yaml"), _project_yaml("0.0.1-SNAPSHOT"))
+        val sourcedir = root.resolve("model")
+        _write(sourcedir.resolve("sample.cml"), "# VALUE\n\n## DecisionContext\n")
+        val abi = _write(root.resolve(CozyCarAbiManifest.GENERATED_IDENTITY), "stale generated ABI")
+        val sourceabi = _write(root.resolve(CozyDevelopmentRuntimeManifest.ABI_MANIFEST_IDENTITY), "stale source ABI")
+        val metadata = root.resolve("target/cozy/model-metadata.json")
+        val manifest = root.resolve("target/cncf.d/car-runtime-manifest.json")
+        val archive = root.resolve("out/sample.car")
+        val mainjar = _write(root.resolve("artifacts/main.jar"), "main")
+        val value = Json.obj(
+          "kind" -> "value", "name" -> "DecisionContext",
+          "fields" -> Json.arr(Json.obj("name" -> "value", "type" -> "string", "multiplicity" -> "1", "required" -> true))
+        )
+        val machine = Json.obj("kind" -> "statemachine", "name" -> "DecisionContext", "fields" -> Json.arr())
+        val lifecycle = machine + ("name" -> Json.toJson("Lifecycle"))
+        val generated = Json.obj(
+          "schema" -> "cozy.cml.model-metadata.v1",
+          "surface" -> Json.obj("component" -> Json.obj()),
+          "modelElements" -> Json.arr(value, machine, lifecycle)
+        )
+        _write(metadata, Json.stringify(generated))
+
+        val packageargs = List(
+          "--save", archive.toString,
+          "--project-dir", root.toString,
+          "--main-jar", mainjar.toString,
+          "--name", "example-sample",
+          "--version", "0.0.1-SNAPSHOT",
+          "--component", "Sample"
+        )
+        val cmlargs = packageargs ++ List("--cml-source-dir", sourcedir.toString)
+
+        When("both production routes project the same model metadata")
+        CozyDevelopmentRuntimeManifest.write(root, classpath, manifest, Some(sourcedir))
+        val developmentabi = Files.readString(abi)
+        cozy.CarPackagingSpecSupport.buildCarWithContract(cmlargs)
+
+        Then("runtime evidence lists only the generated ABI, shared byte for byte with the CAR")
+        (Json.parse(Files.readString(manifest)) \ "evidence").as[Vector[JsObject]].
+          map(entry => (entry \ "path").as[String]).filter(_.endsWith("abi-manifest.json")) shouldBe
+          Vector(CozyCarAbiManifest.GENERATED_IDENTITY)
+        Files.readString(abi) shouldBe developmentabi
+        _zip_text(archive, "abi-manifest.json") shouldBe developmentabi
+        Files.readString(sourceabi) shouldBe "stale source ABI"
+        (Json.parse(developmentabi) \ "abi" \ "exports" \ "types").as[Vector[JsObject]] shouldBe Vector(value, lifecycle)
+
+        When("CAR packaging is given an external metadata file or a source-managed output path")
+        val external = _write(root.resolve("sidecar.json"), Json.stringify(generated))
+        val differentmetadata = intercept[Throwable] {
+          cozy.CarPackagingSpecSupport.buildCarWithContract(cmlargs ++ List("--model-metadata", external.toString))
+        }
+        val wrongoutput = intercept[Throwable] {
+          cozy.CarPackagingSpecSupport.buildCarWithContract(cmlargs ++ List("--abi-manifest-output", sourceabi.toString))
+        }
+        Then("failed CAR attempts leave current development evidence and source input intact")
+        differentmetadata.getMessage should include("must identify the installed target/cozy metadata set")
+        wrongoutput.getMessage should include("CML CAR ABI output must be")
+        Files.readString(abi) shouldBe developmentabi
+        Files.readString(sourceabi) shouldBe "stale source ABI"
+        Files.isRegularFile(manifest) shouldBe true
+
+        When("the selected source root excludes CML at the default root")
+        _write(root.resolve("src/main/cozy/sample.cml"), "# VALUE\n\n## DefaultValue\n")
+        val wrongroot = intercept[Throwable] {
+          cozy.CarPackagingSpecSupport.buildCarWithContract(packageargs ++ List("--cml-source-dir", root.resolve("wrong").toString))
+        }
+        wrongroot.getMessage should include("omits the project's declared CML sources")
+
+        When("a malformed state-machine field collection is installed")
+        val malformed = machine + ("fields" -> Json.obj())
+        _write(metadata, Json.stringify(generated + ("modelElements" -> Json.arr(value, malformed))))
+        val badpackage = intercept[Throwable] {
+          cozy.CarPackagingSpecSupport.buildCarWithContract(cmlargs)
+        }
+        badpackage.getMessage should include("must declare array 'fields'")
+        Files.exists(manifest) shouldBe false
+        Files.readString(abi) shouldBe developmentabi
+        val badfields = intercept[Throwable] {
+          CozyDevelopmentRuntimeManifest.write(root, classpath, manifest, Some(sourcedir))
+        }
+        Then("malformed metadata fails and cannot leave prior development evidence")
+        badfields.getMessage should include("must declare array 'fields'")
+        Files.exists(manifest) shouldBe false
+        Files.exists(abi) shouldBe false
+
+        When("the current metadata is replaced by a conflicting public type with the same name")
+        val conflict = value + ("fields" -> Json.arr())
+        _write(metadata, Json.stringify(generated + ("modelElements" -> JsArray(Vector(value, conflict)))))
+        val badmetadata = intercept[Throwable] {
+          CozyDevelopmentRuntimeManifest.write(root, classpath, manifest, Some(sourcedir))
+        }
+
+        Then("the refresh rejects the conflict without exporting prior runtime evidence")
+        badmetadata.getMessage should include("conflicting type 'DecisionContext' ABI surfaces")
+        Files.exists(manifest) shouldBe false
+        Files.exists(abi) shouldBe false
       }
     }
 
@@ -481,7 +584,7 @@ final class CozyCarRuntimeManifestSpec
 
         Then("the metadata omits a style and the complete manifest selects canonical path-only evidence")
         (generated \ "componentStyle").toOption shouldBe None
-        manifest shouldBe _development_manifest()
+        manifest shouldBe _development_manifest(abiIdentity = CozyCarAbiManifest.GENERATED_IDENTITY)
 
         And("unrelated canonical componentStyle source content is preserved")
         developmentdescriptor shouldBe sourcedescriptor
@@ -681,7 +784,10 @@ final class CozyCarRuntimeManifestSpec
     }
   }
 
-  private def _development_manifest(componentknowledge: Boolean = false): play.api.libs.json.JsValue = {
+  private def _development_manifest(
+    componentknowledge: Boolean = false,
+    abiIdentity: String = CozyDevelopmentRuntimeManifest.ABI_MANIFEST_IDENTITY
+  ): play.api.libs.json.JsValue = {
     val carrier = if (componentknowledge) """{"path":"target/cncf.d/component-knowledge.json"},""" else ""
     Json.parse(s"""{
       |  "schemaVersion": "cncf.car-development-runtime-manifest.v2",
@@ -692,7 +798,7 @@ final class CozyCarRuntimeManifestSpec
       |    {"path":"target/cncf.d/runtime-classpath.txt"},
       |    {"path":"target/cncf.d/component-descriptor.json"},
       |    $carrier
-      |    {"path":"src/main/car/abi-manifest.json"}
+      |    {"path":"$abiIdentity"}
       |  ]
       |}""".stripMargin)
   }

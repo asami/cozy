@@ -596,9 +596,13 @@ final class BridgeContractSpec
     name: String
   ): Path = {
     val mainjar = _write(projectdir.resolve("target/component.jar"), "component")
-    val abimanifest = _write(
-      projectdir.resolve("src/main/car/abi-manifest.json"),
-      _abi_manifest("0.1.0-SNAPSHOT", name)
+    val sourceidentity = s"src/main/cozy/${_transport_name(name)}.cml"
+    cozy.modeler.CmlModelMetadata.write(
+      projectdir.resolve(sourceidentity),
+      projectdir.resolve("target/cozy/model-metadata.json"),
+      projectdir.resolve("target/cozy/model-metadata.yaml"),
+      sourceidentity,
+      "concept"
     )
     CarPackagingSpecSupport.buildCarWithContract(List(
       "--save", path.toString,
@@ -606,35 +610,10 @@ final class BridgeContractSpec
       "--main-jar", mainjar.toString,
       "--name", _transport_name(name),
       "--version", "0.1.0-SNAPSHOT",
-      "--component", _component_id(name),
-      "--abi-manifest", abimanifest.toString
+      "--component", _component_id(name)
     ))
     path
   }
-
-  private def _abi_manifest(
-    version: String,
-    component: String
-  ): String =
-    s"""{
-       |  "format": "cozy.car.abi-manifest.v2",
-       |  "component": {"namespace": "org.example", "id": "${_component_id(component)}", "version": "$version"},
-       |  "abi": {
-       |    "version": 1,
-       |    "exports": {
-       |      "components": [
-       |        {
-       |          "namespace": "org.example",
-       |          "id": "${_component_id(component)}"
-       |        }
-       |      ],
-       |      "operations": [],
-       |      "entities": []
-       |    },
-       |    "dependencies": []
-       |  }
-       |}
-       |""".stripMargin
 
   private def _write_project_yaml(projectdir: Path, name: String): Unit = {
     _write(

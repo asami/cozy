@@ -202,7 +202,7 @@ class CozyArchivePackagerSpec extends AnyWordSpec with Matchers with GivenWhenTh
 
     "emit a canonical descriptor without a generated style snapshot while closing styled CML routes" in {
     _with_temp_dir("cozy-car-cml-descriptor-authority") { dir =>
-      Given("a CML CAR with a valid source ABI but no independently selectable descriptor authority")
+      Given("a CML CAR with a historical source ABI and generated model metadata")
       val projectdir = dir.resolve("project")
       val cardir = projectdir.resolve("src/main/car")
       val mainjar = _write(dir.resolve("artifacts/main.jar"), "main")
@@ -230,7 +230,8 @@ class CozyArchivePackagerSpec extends AnyWordSpec with Matchers with GivenWhenTh
         intercept[Throwable](_build_(label, model, extra))
 
       When("a style-less canonical CML descriptor and styled authority routes are packaged")
-      val missing = _build_("missing", None)
+      val styleless = _build_("styleless", Some(_model_metadata))
+      val missing = _error_("missing", None)
       val empty = _error_("empty", Some("""{"schema":"cozy.cml.model-metadata.v1","componentStyle":{}}"""))
       val unsupported = _error_(
         "unsupported-schema",
@@ -249,23 +250,24 @@ class CozyArchivePackagerSpec extends AnyWordSpec with Matchers with GivenWhenTh
         cardir.resolve("component-descriptor.json"),
         """{"schemaVersion":2,"name":"sample-component","version":"0.1.0-SNAPSHOT","component":"sample-component","componentStyle":{}}"""
       )
-      val legacysourcev2 = _error_("legacy-source-v2", None)
+      val legacysourcev2 = _error_("legacy-source-v2", Some(_model_metadata))
       _write(
         cardir.resolve("component-descriptor.json"),
         """{"name":"sample-component","version":"0.1.0-SNAPSHOT","component":"sample-component","componentStyle":{}}"""
       )
-      val legacysourcestyle = _error_("legacy-source-style", None)
+      val legacysourcestyle = _error_("legacy-source-style", Some(_model_metadata))
       val legacyextensionv2 = _error_(
         "legacy-extension-v2",
-        None,
+        Some(_model_metadata),
         List("--extensions", "{\"componentDescriptorJson\":\"{\\\"schemaVersion\\\":2,\\\"name\\\":\\\"sample-component\\\",\\\"version\\\":\\\"0.1.0-SNAPSHOT\\\",\\\"component\\\":\\\"sample-component\\\",\\\"componentStyle\\\":{}}\"}")
       )
 
       Then("the style-less route emits schema 3 while malformed, styled, and legacy source authorities fail closed")
-      (Json.parse(_zip_text(missing, "component-descriptor.json")) \ "schemaVersion").as[Int] shouldBe 3
-      (Json.parse(_zip_text(missing, "component-descriptor.json")) \ "component").as[JsObject] shouldBe Json.obj(
+      (Json.parse(_zip_text(styleless, "component-descriptor.json")) \ "schemaVersion").as[Int] shouldBe 3
+      (Json.parse(_zip_text(styleless, "component-descriptor.json")) \ "component").as[JsObject] shouldBe Json.obj(
         "namespace" -> "org.sample", "id" -> "Component", "version" -> "0.1.0-SNAPSHOT"
       )
+      missing.getMessage should include("requires generated model metadata")
       empty.getMessage should include("must declare one non-empty componentStyle object")
       unsupported.getMessage should include("must declare schema 'cozy.cml.model-metadata.v1'")
       source.getMessage should include("CML component style snapshot cannot be overridden")
@@ -273,7 +275,7 @@ class CozyArchivePackagerSpec extends AnyWordSpec with Matchers with GivenWhenTh
       legacysourcev2.getMessage should include("component.descriptor.schema.unsupported")
       legacysourcestyle.getMessage should include("component.descriptor.schema.unsupported")
       legacyextensionv2.getMessage should include("component.descriptor.schema.unsupported")
-      Vector("empty", "unsupported-schema", "source", "extension", "legacy-source-v2", "legacy-source-style", "legacy-extension-v2").foreach { label =>
+      Vector("missing", "empty", "unsupported-schema", "source", "extension", "legacy-source-v2", "legacy-source-style", "legacy-extension-v2").foreach { label =>
         Files.exists(dir.resolve(s"out/$label.car")) shouldBe false
       }
     }
@@ -2211,7 +2213,7 @@ class CozyArchivePackagerSpec extends AnyWordSpec with Matchers with GivenWhenTh
       |    }
       |  },
       |  "modelElements": [
-      |    {"kind": "entity", "name": "NoticeArchive"}
+      |    {"kind": "entity", "name": "NoticeArchive", "fields": []}
       |  ]
       |}
       |""".stripMargin
