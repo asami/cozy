@@ -44,7 +44,7 @@ organization := "org.simplemodeling"
 
 name := "cozy"
 
-version := "0.3.10-cml-abi-SNAPSHOT"
+version := "0.3.10"
 
 // Generated-project defaults. Keep every scaffolded version here so release
 // preparation has one authoritative inventory.
@@ -54,13 +54,13 @@ lazy val sbtCozyVersion = "0.1.18"
 
 lazy val scaffoldScalaVersion = "3.3.8"
 
-lazy val scaffoldCozyVersion = "0.3.9"
+lazy val scaffoldCozyVersion = "0.3.10"
 
 lazy val scaffoldInitialVersion = "0.0.1"
 
 lazy val scaffoldTextusUserAccountVersion = "0.1.4"
 
-lazy val cncfVersion = "0.5.11"
+lazy val cncfVersion = "0.5.12"
 
 lazy val simpleModelingModelVersion = "0.2.3"
 
