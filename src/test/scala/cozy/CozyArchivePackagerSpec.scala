@@ -1194,6 +1194,78 @@ class CozyArchivePackagerSpec extends AnyWordSpec with Matchers with GivenWhenTh
     }
   }
 
+    "use the base-provided list for the exact CNCF compile target" in {
+      _with_temp_dir("cozy-car-versioned-runtime-catalog") { dir =>
+        Given("two CNCF compile targets and a shared catalog")
+        val dependency = "org.typelevel:idna4s-core_3"
+        val mainjar = _write(dir.resolve("artifacts/main.jar"), "main")
+        val catalog = dir.resolve("shared-runtime.yaml")
+
+        def _package_car_(name: String, version: String, provided: String): Path = {
+          val projectdir = dir.resolve(name)
+          val cncfjar = _write_zip(
+            dir.resolve(s"artifacts/cncf-$version.jar"),
+            "META-INF/cncf/runtime.yaml",
+            s"""runtime: cncf
+               |version: $version
+               |module: org.goldenport:goldenport-cncf_3:$version
+               |baseProvided:
+               |  - $provided
+               |""".stripMargin
+          )
+          _write(
+            projectdir.resolve("project.yaml"),
+            s"""packaging:
+               |  car:
+               |    runtime:
+               |      cncf:
+               |        minimum: 0.5.12
+               |        catalog: $catalog
+               |    dependencies:
+               |      shared:
+               |        - $dependency:1.0.0
+               |""".stripMargin
+          )
+          val archive = dir.resolve(s"out/$name.car")
+          CarPackagingSpecSupport.buildCarWithContract(List(
+            "--save", archive.toString,
+            "--project-dir", projectdir.toString,
+            "--main-jar", mainjar.toString,
+            "--lib-jars", cncfjar.toString,
+            "--name", "sample-component",
+            "--version", "0.1.0",
+            "--component", "Component"
+          ))
+          archive
+        }
+
+        _write(catalog, s"""latestStable: 1.0.0
+                          |baseProvided:
+                          |  - $dependency
+                          |""".stripMargin)
+        When("the shared root list belongs to its latest stable version")
+        val oldcar = _package_car_("old-with-new-root", "0.5.12", "org.typelevel:cats-core_3")
+        Then("only that version uses the catalog list")
+        _zip_text(oldcar, "component-dependencies.yaml") should include (s"$dependency:1.0.0")
+        intercept[Throwable] {
+          _package_car_("new-with-exact-root", "1.0.0", "org.typelevel:cats-core_3")
+        }.getMessage should include ("overlap CNCF base-provided runtime libraries")
+
+        _write(catalog, s"""latestStable: 1.0.0
+                          |baseProvidedVersion: 0.5.12
+                          |baseProvided:
+                          |  - org.typelevel:cats-core_3
+                          |""".stripMargin)
+        When("the shared catalog marks its retained legacy root list")
+        val legacycar = _package_car_("old-with-legacy-root", "0.5.12", "org.typelevel:cats-core_3")
+        Then("the old target uses the legacy list and the new target uses its embedded descriptor")
+        _zip_text(legacycar, "component-dependencies.yaml") should include (s"$dependency:1.0.0")
+        intercept[Throwable] {
+          _package_car_("new-with-legacy-root", "1.0.0", dependency)
+        }.getMessage should include ("overlap CNCF base-provided runtime libraries")
+      }
+    }
+
     "prefer explicit runtime catalog URL over runtime jar descriptor" in {
     _with_temp_dir("cozy-car-runtime-catalog-url") { dir =>
       Given("an explicit runtime catalog URL and a different JAR catalog")

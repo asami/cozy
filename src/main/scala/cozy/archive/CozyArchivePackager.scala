@@ -213,7 +213,9 @@ private[cozy] object CozyArchivePackager {
       _require_no_source_runtime_manifest(cardir)
       val componentapidescriptor = _path(args, "component-api-descriptor").orElse(_source_component_api_descriptor(cardir))
       val defaultconf = _path(args, "default-conf").orElse(cardir.map(_.resolve("config/default.conf")).filter(Files.isRegularFile(_)))
-      val dependencymanifest = _path(args, "dependency-manifest").orElse(_dependency_manifest(projectdir, config, resolvedjars))
+      val dependencymanifest = _path(args, "dependency-manifest").orElse(
+        _dependency_manifest(projectdir, config, resolvedjars, carcontract.cncfCompileTarget.version)
+      )
       val webdir = _path(args, "web-dir").orElse(projectdir.map(_.resolve("src/main/web")).filter(Files.isDirectory(_)))
       val webinfdescriptors = _web_inf_descriptors(args, projectdir, config)
       val assemblydescriptor = _path(args, "assembly-descriptor").orElse(cardir.map(_.resolve("assembly-descriptor.yaml")).filter(Files.isRegularFile(_)))
@@ -445,13 +447,14 @@ private[cozy] object CozyArchivePackager {
   private def _dependency_manifest(
     projectdir: Option[Path],
     config: CozyProjectYamlConfig.Config,
-    resolvedjars: Vector[Path]
+    resolvedjars: Vector[Path],
+    cncfversion: String
   ): Option[Path] = {
     val provided = config.list("packaging.car.dependencies.provided")
     val shared = config.list("packaging.car.dependencies.shared")
     val local = config.list("packaging.car.dependencies.local")
     val repositories = config.list("packaging.car.dependencies.repositories")
-    _validate_component_owned_dependencies(projectdir, config, resolvedjars, shared, local)
+    _validate_component_owned_dependencies(projectdir, config, resolvedjars, shared, local, cncfversion)
     if (provided.isEmpty && shared.isEmpty && local.isEmpty && repositories.isEmpty)
       None
     else
@@ -495,10 +498,11 @@ private[cozy] object CozyArchivePackager {
     config: CozyProjectYamlConfig.Config,
     resolvedjars: Vector[Path],
     shared: Vector[String],
-    local: Vector[String]
+    local: Vector[String],
+    cncfversion: String
   ): Unit = {
     if ((shared.nonEmpty || local.nonEmpty) && _cncf_runtime_configured(config)) {
-      _runtime_base_catalog(projectdir, config, resolvedjars) match {
+      _runtime_base_catalog(projectdir, config, resolvedjars, cncfversion) match {
         case Some(catalog) =>
           val baseprovided = catalog.baseprovidedmodules
           val overlaps = (shared ++ local).flatMap { coordinate =>
@@ -522,14 +526,18 @@ private[cozy] object CozyArchivePackager {
       config.list("packaging.car.runtime.cncf.excluded").nonEmpty ||
       config.list("packaging.car.runtime.cncf.tested").nonEmpty
 
-  private final case class RuntimeCatalog(baseprovidedmodules: Set[String])
+  private final case class RuntimeCatalog(baseprovidedmodules: Set[String], version: Option[String]) {
+    def appliesTo(cncfversion: String): Boolean =
+      baseprovidedmodules.nonEmpty && version.forall(_ == cncfversion)
+  }
 
   private def _runtime_base_catalog(
     projectdir: Option[Path],
     config: CozyProjectYamlConfig.Config,
-    resolvedjars: Vector[Path]
+    resolvedjars: Vector[Path],
+    cncfversion: String
   ): Option[RuntimeCatalog] =
-    _runtime_catalog_candidates(projectdir, config, resolvedjars).find(_.baseprovidedmodules.nonEmpty)
+    _runtime_catalog_candidates(projectdir, config, resolvedjars).find(_.appliesTo(cncfversion))
 
   private def _runtime_catalog_candidates(
     projectdir: Option[Path],
@@ -640,8 +648,17 @@ private[cozy] object CozyArchivePackager {
       _runtime_catalog_from_config(catalog)
     }.toOption
 
-  private def _runtime_catalog_from_config(config: CozyProjectYamlConfig.Config): RuntimeCatalog =
-    RuntimeCatalog(_base_provided_modules(config))
+  private def _runtime_catalog_from_config(config: CozyProjectYamlConfig.Config): RuntimeCatalog = {
+    // Published catalogs can keep a legacy root list when their recommended release changes.
+    val owners = Vector("baseProvidedVersion", "version", "latestStable")
+      .flatMap(config.value)
+    val modules =
+      if (owners.isEmpty && config.indexedMapsUnder("versions").nonEmpty)
+        Set.empty[String]
+      else
+        _base_provided_modules(config)
+    RuntimeCatalog(modules, owners.headOption)
+  }
 
   private def _cncf_runtime_project_dirs(
     projectdir: Option[Path],
