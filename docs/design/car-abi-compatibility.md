@@ -26,9 +26,12 @@ same core version, and build metadata does not affect precedence.
 `*-SNAPSHOT`, current-version, higher-version, malformed SemVer, and arbitrary
 named directories are ignored as retained release baselines.
 
-The retained directory name must exactly match `car.version` in its manifest,
-and the baseline `car.name` must match the current CAR. Coordinate mismatches
-fail before SemVer compatibility policy is applied.
+ABI lint reads v2 CAR identity from `component.namespace`, `component.id` and
+`component.version`, and compares exported components and dependencies by
+qualified identity. Legacy manifests use their declared `car.name` and
+`car.version`. The retained directory name must exactly match the baseline
+manifest version. A missing canonical coordinate or a different component
+identity fails before SemVer compatibility policy is applied.
 
 Missing baseline is a warning, even in strict mode, so the first ABI release can
 start operation without a previous manifest.

@@ -8,6 +8,7 @@ import scala.collection.JavaConverters._
 import org.scalatest.GivenWhenThen
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
+import play.api.libs.json.{JsArray, JsObject, Json}
 
 /*
  * @since   Jul.  7, 2026
@@ -273,6 +274,66 @@ class CozyCarAbiLintSpec extends AnyWordSpec with Matchers with GivenWhenThen {
       }
     }
 
+    "apply patch and minor policies to the exact canonical versions in CAR archives" in {
+      _with_temp_dir("cozy-car-abi-v2-versions") { dir =>
+        Given("two released 1.x CAR successors with the same added operation")
+        val baseline = _write_car(dir.resolve("baseline.car"), _canonical_manifest("1.4.0"))
+        val patch = _write_car(dir.resolve("patch.car"), _canonical_manifest("1.4.1", extraoperation = true))
+        val minor = _write_car(dir.resolve("minor.car"), _canonical_manifest("1.5.0", extraoperation = true))
+
+        When("Cozy compares each CAR with the baseline")
+        val patchfindings = CozyCarAbiLint.lint(patch, Some(baseline))
+        val minorfindings = CozyCarAbiLint.lint(minor, Some(baseline))
+
+        Then("the exact component version drives the unchanged SemVer policy")
+        patchfindings.find(_.code == "abi.manifest").get.message should include ("org.sample.UserAccount:1.4.1")
+        patchfindings.find(_.code == "abi.patch.operation.added").map(_.level) shouldBe Some(CozyCarAbiLint.Level.Fail)
+        minorfindings.find(_.code == "abi.operation.added").map(_.level) shouldBe Some(CozyCarAbiLint.Level.Ok)
+        minorfindings.exists(_.level == CozyCarAbiLint.Level.Fail) shouldBe false
+      }
+    }
+
+    "reject canonical CARs from another namespace and reject incomplete v2 coordinates" in {
+      _with_temp_dir("cozy-car-abi-v2-identity") { dir =>
+        Given("CARs sharing the local component ID but carrying different namespaces or a missing version")
+        val baseline = _write_car(dir.resolve("baseline.car"), _canonical_manifest("1.4.0"))
+        val unrelated = _write_car(dir.resolve("unrelated.car"), _canonical_manifest("1.5.0", namespace = "org.other"))
+        val partial = Json.parse(_canonical_manifest("1.5.0")).as[JsObject]
+        val component = (partial \ "component").as[JsObject] - "version"
+        val invalid = Json.stringify(partial + ("component" -> component))
+        val malformed = _write_car(dir.resolve("malformed.car"), invalid)
+        val project = dir.resolve("project")
+        _write(project.resolve("project.yaml"), "project:\n  kind: car\n")
+        _write_manifest(project.resolve("target/cozy/abi-manifest.json"), invalid)
+
+        When("Cozy reads the archives and the project root")
+        val unrelatedfindings = CozyCarAbiLint.lint(unrelated, Some(baseline))
+        val malformedfindings = CozyCarAbiLint.lint(malformed, Some(baseline))
+        val projectfindings = CozyCarAbiLint.lint(project, Some(baseline))
+
+        Then("an unrelated or unidentifiable CAR cannot become a compatible successor")
+        unrelatedfindings.find(_.code == "abi.car.name.changed").map(_.level) shouldBe Some(CozyCarAbiLint.Level.Fail)
+        malformedfindings.find(_.code == "abi.manifest.invalid").map(_.level) shouldBe Some(CozyCarAbiLint.Level.Fail)
+        projectfindings.find(_.code == "abi.manifest.invalid").map(_.level) shouldBe Some(CozyCarAbiLint.Level.Fail)
+      }
+    }
+
+    "preserve qualified dependency identities in canonical CAR comparisons" in {
+      _with_temp_dir("cozy-car-abi-v2-dependency") { dir =>
+        Given("a patch CAR with a changed range for a namespaced dependency")
+        val baseline = _write_car(dir.resolve("baseline.car"), _canonical_manifest("1.4.0"))
+        val current = _write_car(dir.resolve("current.car"), _canonical_manifest("1.4.1", range = "[1.0.0,3.0.0)"))
+
+        When("Cozy compares the canonical dependency surface")
+        val findings = CozyCarAbiLint.lint(current, Some(baseline))
+
+        Then("the dependency range change is identified by the qualified component identity")
+        val change = findings.find(_.code == "abi.patch.dependency.range-changed").get
+        change.level shouldBe CozyCarAbiLint.Level.Fail
+        change.message should include ("org.sample.Required")
+      }
+    }
+
     "allow the first ABI baseline missing warning in strict mode" in {
       _with_temp_dir("cozy-car-abi-first-baseline") { dir =>
         Given("a CAR ABI manifest from the first release that starts ABI operation")
@@ -506,6 +567,27 @@ class CozyCarAbiLintSpec extends AnyWordSpec with Matchers with GivenWhenThen {
        |  }
        |}
        |""".stripMargin
+  }
+
+  private def _canonical_manifest(
+    version: String,
+    extraoperation: Boolean = false,
+    namespace: String = "org.sample",
+    range: String = "[1.0.0,2.0.0)"
+  ): String = {
+    val legacy = Json.parse(_manifest(version, extraoperation = extraoperation))
+    val abi = (legacy \ "abi").as[JsObject]
+    val exports = (abi \ "exports").as[JsObject] + (
+      "components" -> JsArray(Vector(Json.obj("namespace" -> namespace, "id" -> "UserAccount")))
+    )
+    Json.stringify(Json.obj(
+      "format" -> "cozy.car.abi-manifest.v2",
+      "component" -> Json.obj("namespace" -> namespace, "id" -> "UserAccount", "version" -> version),
+      "abi" -> (abi ++ Json.obj(
+        "exports" -> exports,
+        "dependencies" -> Json.arr(Json.obj("namespace" -> "org.sample", "id" -> "Required", "abiRange" -> range))
+      ))
+    ))
   }
 
   private def _skeletal_manifest(version: String): String =

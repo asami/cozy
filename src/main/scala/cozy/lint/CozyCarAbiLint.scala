@@ -1,5 +1,6 @@
 package cozy.lint
 
+import cozy.archive.{CozyCarAbiManifest, CozyComponentReleaseCoordinateCodec}
 import org.goldenport.RAISE
 import play.api.libs.json._
 import java.nio.charset.StandardCharsets
@@ -115,7 +116,9 @@ private[cozy] object CozyCarAbiLint {
   private[cozy] def lint(path: Path, baseline: Option[Path]): Vector[Finding] = {
     val current = _manifest(path)
     current match {
-      case Left(finding) => Vector(_project_missing_manifest_warning(path).getOrElse(finding))
+      case Left(finding) if finding.code == "abi.manifest.missing" =>
+        Vector(_project_missing_manifest_warning(path).getOrElse(finding))
+      case Left(finding) => Vector(finding)
       case Right((currentpath, currentmanifest)) =>
         val basepath = baseline.orElse(_baseline_manifest_path(path, currentpath, currentmanifest))
         val manifestfinding = Finding(
@@ -621,34 +624,54 @@ private[cozy] object CozyCarAbiLint {
   private[cozy] def parseManifest(text: String): Either[String, AbiManifest] =
     Try {
       val json = Json.parse(text)
-      val car = (json \ "car").getOrElse(Json.obj())
+      val canonical = _string(json, "format").contains("cozy.car.abi-manifest.v2")
       val abi = (json \ "abi").getOrElse(Json.obj())
       AbiManifest(
-        CarCoordinate(
-          _string(car, "name").getOrElse(_string(json, "name").getOrElse("unknown")),
-          _string(car, "version").getOrElse(_string(json, "version").getOrElse("0.0.0"))
-        ),
+        if (canonical) _canonical_coordinate(json) else _legacy_coordinate(json),
         AbiSurface(
           _int(abi, "version").getOrElse(1),
-          _exports((abi \ "exports").getOrElse(Json.obj())),
-          _dependencies((abi \ "dependencies").asOpt[JsArray].map(_.value.toVector).getOrElse(Vector.empty))
+          _exports((abi \ "exports").getOrElse(Json.obj()), canonical),
+          _dependencies((abi \ "dependencies").asOpt[JsArray].map(_.value.toVector).getOrElse(Vector.empty), canonical)
         )
       )
     }.toEither.left.map(_.getMessage)
 
-  private def _exports(json: JsValue): AbiExports =
+  private def _canonical_coordinate(json: JsValue): CarCoordinate = {
+    val source = "CAR ABI lint"
+    val coordinate = CozyComponentReleaseCoordinateCodec.readComponent(json, source)
+    CozyCarAbiManifest._validate_source_manifest(json, coordinate, source)
+    CarCoordinate(coordinate.qualifiedId, coordinate.version)
+  }
+
+  private def _legacy_coordinate(json: JsValue): CarCoordinate = {
+    val car = (json \ "car").getOrElse(Json.obj())
+    CarCoordinate(
+      _string(car, "name").getOrElse(_string(json, "name").getOrElse("unknown")),
+      _string(car, "version").getOrElse(_string(json, "version").getOrElse("0.0.0"))
+    )
+  }
+
+  private def _exports(json: JsValue, canonical: Boolean): AbiExports =
     AbiExports(
-      (json \ "components").asOpt[JsArray].map(_.value.toVector).getOrElse(Vector.empty).map(_component),
+      (json \ "components").asOpt[JsArray].map(_.value.toVector).getOrElse(Vector.empty).map(_component(_, canonical)),
       (json \ "services").asOpt[JsArray].map(_.value.toVector).getOrElse(Vector.empty).map(_service),
       (json \ "operations").asOpt[JsArray].map(_.value.toVector).getOrElse(Vector.empty).map(_operation),
       (json \ "types").asOpt[JsArray].map(_.value.toVector).getOrElse(Vector.empty).map(_type),
       (json \ "entities").asOpt[JsArray].map(_.value.toVector).getOrElse(Vector.empty).map(_entity)
     )
 
-  private def _component(json: JsValue): AbiComponent =
+  private def _component(json: JsValue, canonical: Boolean): AbiComponent =
     AbiComponent(
-      _string(json, "name").orElse(_string(json, "component")).getOrElse("")
+      if (canonical) _qualified_component(json)
+      else _string(json, "name").orElse(_string(json, "component")).getOrElse("")
     )
+
+  private def _qualified_component(json: JsValue): String =
+    CozyComponentReleaseCoordinateCodec.admitIdentity(
+      _string(json, "namespace").getOrElse(""),
+      _string(json, "id").getOrElse(""),
+      "CAR ABI lint"
+    ).qualifiedId
 
   private def _service(json: JsValue): AbiService =
     AbiService(
@@ -686,10 +709,10 @@ private[cozy] object CozyCarAbiLint {
       _boolean(json, "required").getOrElse(true)
     )
 
-  private def _dependencies(values: Vector[JsValue]): Vector[AbiDependency] =
+  private def _dependencies(values: Vector[JsValue], canonical: Boolean): Vector[AbiDependency] =
     values.map { json =>
       AbiDependency(
-        _string(json, "name").getOrElse(""),
+        if (canonical) _qualified_component(json) else _string(json, "name").getOrElse(""),
         _string(json, "abiRange").orElse(_string(json, "abi_range"))
       )
     }
