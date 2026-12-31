@@ -1,6 +1,9 @@
 package cozy.modeler
 
 import org.scalatest.{Failed, GivenWhenThen, Outcome}
+import java.nio.file.{Files, Paths}
+import java.nio.charset.StandardCharsets
+import cozy.lint.CozyFindingReinspection
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
 import org.scalacheck.{Gen, Prop, Test}
@@ -114,6 +117,34 @@ class CmlFindingDispositionSpec extends AnyWordSpec with Matchers with GivenWhen
     }
 
   "CML Finding Disposition properties" should {
+    "admit only the exact directly authored entity raw-string target" in {
+      val entity = """# ENTITY
+        |
+        |## Exhibition
+        |
+        |### ATTRIBUTE
+        |
+        || name | type | multiplicity |
+        ||------+------|--------------|
+        || name | string | 1 |
+        |""".stripMargin
+      val fields = Map("rule" -> JsString("cml.domain.string-attribute"),
+        "finding" -> JsString("raw-string"), "target" -> JsString("entity-attribute:Exhibition#name"))
+      val accepted = CmlFindingDisposition.inspectCml(_component + entity + _header +
+        _declaration("accepted", fields + ("kind" -> JsString("accept"))))
+      accepted.findings shouldBe empty
+      accepted.declarations.head.properties.target shouldBe "entity-attribute:Exhibition#name"
+      val deferred = CmlFindingDisposition.inspectCml(_component + entity + _header + _declaration("deferred", fields))
+      deferred.findings shouldBe empty
+      deferred.declarations.head.properties.kind shouldBe "defer"
+      val wrong = CmlFindingDisposition.inspectCml(_component + entity + _header +
+        _declaration("wrong", fields + ("finding" -> JsString("other"))))
+      wrong.coverage.head.status shouldBe CoverageStatus.Unsupported
+      val duplicate = CmlFindingDisposition.inspectCml(_component + entity.replace("| name | string | 1 |",
+        "| name | string | 1 |\n| name | string | 1 |") + _header + _declaration("duplicate", fields))
+      duplicate.isValid shouldBe false
+    }
+
     "retain Accept and Defer as exact portable CNCF values" in {
       Given("two explicitly authored decisions for distinct stable occurrences on the actual operation")
       val source = _source(_declaration("accepted", Map("kind" -> JsString("accept"), "finding" -> JsString("accepted-occurrence"))) +
@@ -269,6 +300,38 @@ class CmlFindingDispositionSpec extends AnyWordSpec with Matchers with GivenWhen
           case error: SError => error.conclusion.toString should include("LIBRARY_GENERATION_UNSUPPORTED_RUNTIME")
           case other => fail("expected structured library-target diagnostic: " + other)
         }
+      }
+    }
+
+    "attribute actual ordinary generated declarations to their source headings" in {
+      Given("a persisted source declaration and its ordinary generator output")
+      val root = Paths.get("target", "cozy-attribution-spec")
+      Files.createDirectories(root)
+      val dir = Files.createTempDirectory(root, "case-")
+      val source = _source(_declaration())
+      val input = dir.resolve("model.cml")
+      Files.write(input, source.getBytes(StandardCharsets.UTF_8))
+      val generated = dir.resolve(_generated_path)
+      Files.createDirectories(generated.getParent)
+      Files.write(generated, _route_files(source, "modeler-scala-value")(_generated_path).getBytes(StandardCharsets.UTF_8))
+      try {
+        When("the source and actual emitted file are attributed")
+        val result = CozyFindingReinspection.attributeDeclarations(input, dir, "source:1", "generation:1")
+        Then("the owner, heading, portable tuple and actual symbol are retained")
+        result.isRight shouldBe true
+        val declaration = result.toOption.get.declarations.head
+        declaration.owner shouldBe "component:org.example.Orders"
+        declaration.heading shouldBe "submit-followup"
+        declaration.properties.finding shouldBe "missing-submit"
+        declaration.symbol shouldBe "org.example.finding.OrdersFindingDispositions"
+        declaration.artifact shouldBe _generated_path
+        When("the emitted artifact no longer matches")
+        Files.write(generated, "changed".getBytes(StandardCharsets.UTF_8))
+        Then("the attribution fails rather than claiming a projection")
+        CozyFindingReinspection.attributeDeclarations(input, dir, "source:1", "generation:1").isLeft shouldBe true
+      } finally {
+        val stream = Files.walk(dir)
+        try stream.sorted(java.util.Comparator.reverseOrder()).forEach(Files.delete(_)) finally stream.close()
       }
     }
 

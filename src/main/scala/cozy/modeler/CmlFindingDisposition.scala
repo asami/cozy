@@ -106,6 +106,45 @@ object CmlFindingDisposition {
     case NonFatal(_) => _invalid("FD77_COMPONENT_INVALID", reference, None, "ordinary component model cannot resolve the declared owner")
   }
 
+  /** Resolve only a unique directly authored attribute in one explicit component.
+    * The typed producer projection supplies component membership; source rows
+    * are counted before normalization. Unsupported shapes never imply coverage. */
+  private[cozy] def entityAttributeScope(model: KaleidoxModel, entity: String,
+      attribute: String): Either[String, String] =
+    entityAttributeProjection(model, entity, attribute).map(_._1)
+
+  private[cozy] def entityAttributeProjection(model: KaleidoxModel, entity: String,
+      attribute: String): Either[String, (String, org.simplemodeling.model.MEntity)] = try {
+    if (!entity.matches("[A-Z][A-Za-z0-9]*") || !attribute.matches("[a-z][A-Za-z0-9]*"))
+      Left("unsupported entity or attribute identifier")
+    else {
+      val divisions = model.divisions.collect { case d: KaleidoxModel.ComponentDivision => d }
+      val authoredComponents = divisions.flatMap(_.section.blocks.sections)
+      val components = divisions.flatMap(_.makeModel(model.config).components)
+      if (authoredComponents.size != 1 || components.size != 1 || components.head.packageName.isEmpty ||
+          authoredComponents.head.nameForModel != components.head.name)
+        Left("exactly one explicit packaged component is required")
+      else {
+        val component = components.head
+        val sourceCounts = CmlModelInspection.directEntityAttributeCount(model, entity, attribute)
+        val normalized = CmlModelInspection.from(model).attributes.filter(a =>
+          a.kind == CmlModelInspection.DeclarationKind.Entity && a.owner == entity && a.name == attribute)
+        val projected = Modeler.ModelBuilder(model).build().elements.collect {
+          case c: org.simplemodeling.model.MComponent
+              if c.name == component.name && c.packageName == component.packageName.get => c
+        }
+        val members = projected.flatMap(_.entities.filter(_.name == entity))
+        if (sourceCounts != ((1, 1)) || normalized.size != 1 || members.size != 1 ||
+            members.head.base.nonEmpty || members.head.traits.nonEmpty ||
+            members.head.attributes.count(_.name == attribute) != 1)
+          Left("direct source and component projection do not resolve uniquely")
+        else Right(("component:" + component.packageName.get + "." + component.name, members.head))
+      }
+    }
+  } catch {
+    case NonFatal(_) => Left("component projection could not be resolved")
+  }
+
   private def _properties(section: LogicalSection, reference: String): Either[Diagnostic, Map[String, JsValue]] = {
     if (_children(section).nonEmpty || _unexpected(section))
       return _invalid("FD77_CML_INVALID", reference, None, "declaration cannot contain nested sections")
@@ -135,7 +174,7 @@ object CmlFindingDisposition {
     _ <- if (scope == owner.scope) Right(())
       else _invalid("FD77_TARGET_INCOMPATIBLE", reference, Some("scope"), "scope differs from the actual CML owner")
     target <- _text(fields, "target", reference)
-    _ <- _target(model, owner, target, reference)
+    _ <- _target(model, owner, target, rule, finding, reference)
     kind <- _text(fields, "kind", reference)
     _ <- if (_kinds.contains(kind)) Right(())
       else _invalid("FD77_KIND_INVALID", reference, Some("kind"), "expected exact CNCF V1 fix/accept/defer/configure")
@@ -150,8 +189,17 @@ object CmlFindingDisposition {
         Some(key), "required nonblank trimmed, control-free JSON string")
     }
 
-  private def _target(model: KaleidoxModel, owner: Owner, target: String,
+  private def _target(model: KaleidoxModel, owner: Owner, target: String, rule: String, finding: String,
       reference: String): Either[Diagnostic, Unit] = try {
+    if (target.startsWith("entity-attribute:")) {
+      val parts = target.stripPrefix("entity-attribute:").split("#", -1)
+      if (rule != "cml.domain.string-attribute" || finding != "raw-string" || parts.length != 2)
+        return _invalid("FD77_TARGET_UNSUPPORTED", reference, Some("target"), "entity attribute is supported only for the exact raw-string rule and occurrence")
+      return entityAttributeScope(model, parts(0), parts(1)) match {
+        case Right(scope) if scope == owner.scope => Right(())
+        case _ => _invalid("FD77_TARGET_UNSUPPORTED", reference, Some("target"), "entity attribute does not resolve uniquely to this component")
+      }
+    }
     val services = model.getServiceModel.toVector.flatMap(_.classes.values.toVector)
       .filter(service => owner.serviceNames.contains(service.name))
     val targets = Set(owner.scope) ++ services.map(service => "service:" + service.name) ++

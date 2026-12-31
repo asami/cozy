@@ -133,3 +133,8 @@ coverage claim. CAR lint coverage, skipped/failed CAR checks, actual change
 evidence and Human admission remain with their respective external owners.
 
 Executable specification: `cozy.modeler.CmlFindingDispositionSpec`.
+
+`CozyFindingReinspection.attributeDeclarations` provides bounded source-heading
+to emitted-symbol attribution for these declaration projections; see
+[finding-reinspection.md](finding-reinspection.md). It does not turn a CML
+syntax inspection into CAR rule coverage or map arbitrary generated findings.

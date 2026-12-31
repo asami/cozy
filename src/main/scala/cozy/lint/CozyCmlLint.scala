@@ -28,8 +28,11 @@ private[cozy] object CozyCmlLint {
     code: String,
     message: String,
     path: Path,
-    line: Int
+    line: Int,
+    subject: Option[Subject] = None
   )
+
+  final case class Subject(kind: String, owner: String, member: String)
 
   def execute(args: List[String]): Int = {
     val config = Config.create(args)
@@ -47,6 +50,10 @@ private[cozy] object CozyCmlLint {
 
   private[cozy] def lintFiles(paths: Seq[Path]): Vector[Finding] = {
     val inspections = paths.toVector.map(path => path -> CmlModelInspection.load(path))
+    lintInspections(inspections)
+  }
+
+  private[cozy] def lintInspections(inspections: Vector[(Path, CmlModelInspection.Result)]): Vector[Finding] = {
     val attrs = inspections.flatMap { case (path, inspection) =>
       inspection.attributes.map(path -> _)
     }
@@ -57,7 +64,8 @@ private[cozy] object CozyCmlLint {
           "cml.domain.string-attribute",
           s"${a.owner}.${a.name} uses raw string; define a dedicated value type or an existing semantic datatype.",
           path,
-          a.line
+          a.line,
+          Some(Subject("entity-attribute", a.owner, a.name))
         )
     }
     val valuefindings = attrs.

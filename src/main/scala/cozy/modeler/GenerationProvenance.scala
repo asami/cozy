@@ -15,6 +15,88 @@ import play.api.libs.json.{JsArray, JsObject, JsValue, Json}
  * @author  ASAMI, Tomoharu
  */
 private[cozy] object GenerationProvenance {
+  /** Compare current source projections with their actual emitted files.  This
+    * is declaration attribution only; it is not a provenance validation. */
+  private[cozy] def attributeDispositions(source: Path, outputRoot: Path): Either[String, Vector[(CmlFindingDisposition.SourceDeclaration, String, String)]] = try {
+    val model = org.goldenport.kaleidox.Model.load(org.goldenport.kaleidox.Config.default, source.toFile)
+    val inspected = CmlFindingDisposition.inspect(model)
+    if (!inspected.isValid) Left("CML disposition source is invalid")
+    else CmlFindingDispositionScalaGenerator.fromModel(model) match {
+      case Left(_) => Left("CML disposition generation is invalid")
+      case Right(None) => Right(Vector.empty)
+      case Right(Some(realm)) =>
+        def _entries_(node: org.goldenport.tree.TreeNode[org.goldenport.realm.Realm.Data]): Vector[(String, String)] =
+          node.getContent.collect { case data: org.goldenport.realm.Realm.StringData => node.pathnameRelative -> data.string }.toVector ++
+            node.children.toVector.flatMap(_entries_)
+        val entries = _entries_(realm.backendRoot).toMap
+        val projected = inspected.declarations.map { declaration =>
+          val namespace = declaration.owner.packageName + ".finding"
+          val classname = declaration.owner.name + "FindingDispositions"
+          val relative = "target/scala-3.3.8/src_managed/main/scala/" + namespace.replace('.', '/') + "/" + classname + ".scala"
+          (declaration, relative, namespace + "." + classname)
+        }
+        val matches = projected.forall { case (_, relative, _) =>
+          val path = outputRoot.resolve(relative)
+          entries.get(relative).exists(expected => Files.isRegularFile(path) &&
+            new String(Files.readAllBytes(path), StandardCharsets.UTF_8) == expected)
+        }
+        if (matches) Right(projected) else Left("Emitted disposition artifact is missing or differs from the current source projection")
+    }
+  } catch { case NonFatal(_) => Left("Unable to inspect source or emitted disposition artifact") }
+
+  /** Re-project the selected ordinary value generation and compare its emitted
+    * entity file byte-for-byte. This is not generation provenance validation. */
+  private[cozy] def attributeEntityParameter(source: Path, outputRoot: Path, entity: String,
+      attribute: String): Either[String, (String, String, String)] = try {
+    import org.goldenport.kaleidox.{Config => KConfig, Kaleidox, Model => KModel}
+    import org.goldenport.sexpr.{SAtom, SList, SModel, STree}
+    import org.simplemodeling.SimpleModeler.transformers.scala.EntityValueScalaModelTransformer
+    import org.simplemodeling.SimpleModeler.transformer.scala.ScalaModelTransformer.Purpose
+    import org.simplemodeling.SimpleModeler.generator.scala.model.SCaseClass
+    val model = KModel.load(KConfig.default, source.toFile)
+    if (model.errors.nonEmpty) Left("CML parser reported invalid input")
+    else CmlFindingDisposition.entityAttributeProjection(model, entity, attribute).flatMap { case (scope, member) =>
+      val valueModel = Modeler.ModelBuilder(model).buildValue()
+      val valueEntities = valueModel.elements.collect {
+        case e: org.simplemodeling.model.MEntity if e == member => e
+      }
+      val classes = if (valueEntities.size != 1) Vector.empty else {
+        val context = org.simplemodeling.SimpleModeler.generator.scala.model.ScalaModel.Context.fromModel(valueModel)
+        org.simplemodeling.SimpleModeler.generator.scala.model.ScalaModel.Context.withContext(context) {
+          new EntityValueScalaModelTransformer().apply((valueEntities.head, Purpose.Plain)).toOption
+            .getOrElse(Vector.empty).collect { case c: SCaseClass => c }
+        }
+      }
+      val candidates = classes.filter(_.parameterSequence.parameters.count(_.name.name == attribute) == 1)
+      if (candidates.size != 1 || classes.size != 1) Left("ordinary entity parameter projection is ambiguous or unsupported")
+      else {
+        val owner = candidates.head.fullName
+        if (!owner.split("\\.", -1).forall(_.matches("[A-Za-z_][A-Za-z0-9_]*")))
+          Left("generated owner is not a supported ordinary identifier")
+        else {
+          val env = cozy.Cozy.build(Array.empty[String]).environment
+          val config = KConfig.create(env).setModeler(new Modeler(generationTarget = ModelGenerationTarget.Cncf))
+          val generated = new Kaleidox(config, env).createEngine().applyModelScript(model,
+            SList(SAtom("modeler-scala-value"), SModel(model)))
+          val relative = "target/scala-3.3.8/src_managed/main/scala/" + owner.replace('.', '/') + ".scala"
+          def entries(node: org.goldenport.tree.TreeNode[org.goldenport.realm.Realm.Data]): Vector[(String, String)] =
+            node.getContent.collect { case data: org.goldenport.realm.Realm.StringData => node.pathnameRelative -> data.string }.toVector ++
+              node.children.toVector.flatMap(entries)
+          generated match {
+            case STree(realm) =>
+              val matching = entries(realm.backendRoot).filter(_._1 == relative)
+              val path = outputRoot.resolve(relative)
+              if (matching.size != 1 || !Files.isRegularFile(path) ||
+                  !java.util.Arrays.equals(Files.readAllBytes(path), matching.head._2.getBytes(StandardCharsets.UTF_8)))
+                Left("ordinary generated entity file is missing or differs from the current source projection")
+              else Right((scope, owner, relative))
+            case _ => Left("ordinary value generation did not return a realm")
+          }
+        }
+      }
+    }
+  } catch { case NonFatal(_) => Left("Unable to project the selected entity parameter and ordinary generated file") }
+
   val SCHEMA_VERSION = "cozy.generation-provenance.v1"
   val AGGREGATE_SCHEMA_VERSION = "cozy.generation-provenance.v2"
   val METADATA_PATH = "target/cozy/generation-provenance.json"

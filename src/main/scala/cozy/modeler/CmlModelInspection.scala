@@ -105,6 +105,23 @@ private[cozy] object CmlModelInspection {
     )
   }
 
+  /** Count direct authored rows before normalization can collapse duplicates. */
+  private[cozy] def directEntityAttributeCount(model: KaleidoxModel, entity: String, attribute: String): (Int, Int) = {
+    val declarations = model.divisions.toVector.collect {
+      case division: KaleidoxModel.EntityDivision => division.section.blocks.sections.toVector
+    }.flatten.filter(_.nameForModel == entity)
+    val tables = declarations.flatMap(_.blocks.sections.toVector.filter(section => _same_key(section, "ATTRIBUTE")))
+      .flatMap(section => Dox2Parser.parseSection(KaleidoxConfig.default.doxConfig, section).tableList)
+    val rows = tables.map { table =>
+      val columns = table.head.map(_.columns.map(_normalize_key)).getOrElse(Nil)
+      val index = columns.indexOf("name")
+      if (index < 0 || columns.count(_ == "name") != 1) None
+      else Some(table.body.records.toVector.flatMap(_.fields.lift(index).map(_.toText.trim)))
+    }
+    if (rows.exists(_.isEmpty)) (-1, -1)
+    else (declarations.size, rows.flatten.flatten.count(_ == attribute))
+  }
+
   private def _attributes(
     kind: DeclarationKind,
     owner: String,
