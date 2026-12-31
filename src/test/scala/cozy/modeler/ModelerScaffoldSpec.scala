@@ -1608,9 +1608,14 @@ class ModelerScaffoldSpec extends AnyWordSpec with Matchers with GivenWhenThen w
           generationoutput should not include "is not defined"
           Files.exists(generated) shouldBe true
         }
-        val componentcontent = Files.readString(
-          generated.resolve(s"target/scala-${org.simplemodeling.cozy.BuildInfo.scaffoldScalaVersion}/src_managed/main/scala/org/simplemodeling/textus/artscene/ArtSceneComponent.scala")
-        )
+        val componentpath = Paths.get("src_managed/main/scala/org/simplemodeling/textus/artscene/ArtSceneComponent.scala")
+        val paths = Files.walk(generated)
+        val components = try paths.iterator().asScala.filter(path =>
+          Files.isRegularFile(path) && path.endsWith(componentpath)
+        ).toVector
+        finally paths.close()
+        components should have size 1
+        val componentcontent = Files.readString(components.head)
         Then("the generated project files satisfy the scaffold contract")
         modelcontent should include ("## ArtScene")
         modelcontent should include ("## ExhibitionCandidate")

@@ -542,6 +542,48 @@ final class Phase63McmlGenerationProvenanceSpec
         }
       }
 
+      "bind delegated Scala paths to the owning project's selected compiler layout" in {
+        _with_temp_dir("cozy-phase63-mcml-scala-layout") { directory =>
+          Given("legacy delegated output and a project that installs it with Scala 3.9.0")
+          val projectroot = directory.resolve("project")
+          _write(projectroot.resolve("project.yaml"), "build:\n  scalaVersion: 3.9.0\n")
+          val source = _write_source(projectroot, "src/model.cml", "# VALUE\n\n## Model\n")
+          val delegatedpath = "target/scala-3.3.8/src_managed/main/scala/domain/Model.scala"
+          val installedpath = "target/scala-3.9.0/src_managed/main/scala/domain/Model.scala"
+          val custompath = "target/scala-custom/src_managed/main/scala/domain/Other.scala"
+          val delegated = _make_delegated(projectroot, directory.resolve("delegate"), source, "src/model.cml",
+            Vector(delegatedpath -> "package domain\nobject Model\n", custompath -> "package domain\nobject Other\n"))
+          _install(projectroot, delegated)
+
+          When("only the wrong compiler layout is populated")
+          val error = intercept[Exception] {
+            GenerationProvenance.aggregateForPackaging(Vector(_input(delegated)), projectroot)
+          }
+          Then("readable but stale output does not satisfy the selected layout")
+          error.getMessage should include("GENERATION_PROVENANCE_OUTPUT_TAMPERED")
+          error.getMessage should include(installedpath)
+
+          When("sbt installs the same source under the selected managed directory")
+          _write(projectroot.resolve(installedpath), "package domain\nobject Model\n")
+          val aggregate = GenerationProvenance.aggregateForPackaging(Vector(_input(delegated)), projectroot)
+          val admitted = GenerationProvenance.requireValidForPackaging(_provenance_path(projectroot), projectroot,
+            Some("0.5.2-SNAPSHOT"), Some("0.3.2-SNAPSHOT"))
+          Then("source and union provenance record the installed path and validate it on packaging")
+          aggregate.sources.head.artifacts shouldBe Vector(installedpath, custompath).map(GenerationProvenance.Artifact)
+          aggregate.artifacts shouldBe Vector(installedpath, custompath).map(GenerationProvenance.Artifact)
+          admitted shouldBe aggregate
+
+          When("the owning compiler changes while the earlier output remains")
+          _write(projectroot.resolve("project.yaml"), "build:\n  scalaVersion: 3.3.8\n")
+          val stale = intercept[Exception] {
+            GenerationProvenance.requireValidForPackaging(_provenance_path(projectroot), projectroot,
+              Some("0.5.2-SNAPSHOT"), Some("0.3.2-SNAPSHOT"))
+          }
+          Then("the retained provenance for the other compiler layout is rejected")
+          stale.getMessage should include("GENERATION_PROVENANCE_OUTPUT_TAMPERED")
+        }
+      }
+
       "reject an incomplete installed output inventory before writing final aggregate metadata" in {
         _with_temp_dir("cozy-phase63-mcml-installed-failure") { directory =>
           Given("a valid delegated input and previous aggregate metadata for its installed output")

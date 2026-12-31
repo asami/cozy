@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
 import scala.collection.JavaConverters._
 import scala.util.control.NonFatal
+import cozy.config.CozyProjectYamlConfig
 import org.goldenport.RAISE
 import play.api.libs.json.{JsArray, JsObject, JsValue, Json}
 import GenerationProvenance.{Artifact, Diagnostic, DiagnosticCode, Inputs}
@@ -133,7 +134,8 @@ private[cozy] object GenerationProvenanceAggregate {
         "Delegated generation provenance disagrees about the target or generator identity.",
         "Regenerate every selected source with one consistent owning-build contract."
       )))
-    val sources = validated.map(_aggregate_source).sortBy(_.identity)
+    val scalatarget = _selected_scala_target(projectroot)
+    val sources = validated.map(manifest => _aggregate_source(manifest, scalatarget)).sortBy(_.identity)
     val duplicates = sources.groupBy(_.identity).collect {
       case (identity, values) if values.size > 1 => identity
     }.toVector.sorted
@@ -204,8 +206,32 @@ private[cozy] object GenerationProvenanceAggregate {
       inputs.simpleModelingModelVersion
     ).mkString("\u0000")
 
-  private def _aggregate_source(manifest: GenerationProvenance.Manifest): AggregateSource =
-    AggregateSource(manifest.inputs.sourceIdentity, manifest.artifacts)
+  private val _managed_scala_path = """target/scala-(?:2\.[0-9]+|[23]\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?)/(src_managed/main/.+\.scala)""".r
+  private val _scala_version = """([23])\.([0-9]+)\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?""".r
+
+  private def _selected_scala_target(projectroot: Path): Option[String] =
+    CozyProjectYamlConfig.loadProjectMetadata(projectroot).value("build.scalaVersion").map {
+      case version @ _scala_version("3", _) => s"scala-$version"
+      case _scala_version("2", minor) => s"scala-2.$minor"
+      case version =>
+        _raise(Vector(_diagnostic(
+          DiagnosticCode.InputMismatch,
+          projectroot.toString,
+          "a Scala version in build.scalaVersion",
+          version,
+          "The owning project declares an invalid Scala version for managed output.",
+          "Set build.scalaVersion to the Scala version used for generation."
+        )))
+    }
+
+  private def _installed_artifact(artifact: Artifact, scalatarget: Option[String]): Artifact =
+    (artifact.path, scalatarget) match {
+      case (_managed_scala_path(relative), Some(directory)) => Artifact(s"target/$directory/$relative")
+      case _ => artifact
+    }
+
+  private def _aggregate_source(manifest: GenerationProvenance.Manifest, scalatarget: Option[String]): AggregateSource =
+    AggregateSource(manifest.inputs.sourceIdentity, manifest.artifacts.map(_installed_artifact(_, scalatarget)).sortBy(_.path))
 
   private def _union_artifacts(
     sources: Vector[AggregateSource]
@@ -252,7 +278,9 @@ private[cozy] object GenerationProvenanceAggregate {
           source.identity
         ).left.toOption.getOrElse(Vector.empty)
       }
-      val outputdiagnostics = _scala_artifacts(projectroot, normalized.artifacts, excludedoutputroots).fold(identity, { artifacts =>
+      val scalatarget = _selected_scala_target(projectroot)
+      val selected = normalized.artifacts.map(_installed_artifact(_, scalatarget))
+      val outputdiagnostics = _scala_artifacts(projectroot, selected, excludedoutputroots).fold(identity, { artifacts =>
         if (normalized.artifacts == artifacts)
           Vector.empty
         else
