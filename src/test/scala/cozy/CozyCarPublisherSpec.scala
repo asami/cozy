@@ -555,15 +555,7 @@ class CozyCarPublisherSpec
           val projectdir = dir.resolve("project")
           val warehouse = dir.resolve("warehouse")
           val mainjar = _write(dir.resolve("artifacts/main.jar"), "main")
-          val modelmetadata = _write(
-            dir.resolve("target/cozy/model-metadata.json"),
-            """{
-              |  "schema": "cozy.cml.model-metadata.v1",
-              |  "surface": {"component": {"services": []}},
-              |  "modelElements": []
-              |}
-              |""".stripMargin
-          )
+          val modelmetadata = _write_generated_model_metadata(projectdir)
           _write_strict_project_yaml(
             projectdir,
             "sample-component",
@@ -610,6 +602,7 @@ class CozyCarPublisherSpec
           entries should contain allOf (
             "component/main.jar",
             "component-descriptor.json",
+            "abi-manifest.json",
             "web/web.yaml"
           )
 
@@ -1151,32 +1144,7 @@ class CozyCarPublisherSpec
         sourceIdentity = selected.identity
       )
     )
-    _write(
-      projectdir.resolve("src/main/car/abi-manifest.json"),
-      s"""{
-         |  "format": "cozy.car.abi-manifest.v2",
-         |  "component": {
-         |    "namespace": "org.sample",
-         |    "id": "Component",
-         |    "version": "$transportversion"
-         |  },
-         |  "abi": {
-         |    "version": 1,
-         |    "exports": {
-         |      "components": [
-         |        {
-         |          "namespace": "org.sample",
-         |          "id": "Component"
-         |        }
-         |      ],
-         |      "operations": [],
-         |      "entities": []
-         |    },
-         |    "dependencies": []
-         |  }
-         |}
-         |""".stripMargin
-    )
+    _write_generated_model_metadata(projectdir)
     val mainjar = _write(projectdir.resolve("artifacts/main.jar"), "main")
     val cncfjar = _write_runtime_jar(
       projectdir.resolve(s"artifacts/goldenport-cncf_3-$cncfversion.jar"),
@@ -1205,6 +1173,17 @@ class CozyCarPublisherSpec
     )
     archive
   }
+
+  private def _write_generated_model_metadata(projectdir: Path): Path =
+    _write(
+      projectdir.resolve("target/cozy/model-metadata.json"),
+      """{
+        |  "schema": "cozy.cml.model-metadata.v1",
+        |  "surface": {"component": {"services": []}},
+        |  "modelElements": []
+        |}
+        |""".stripMargin
+    )
 
   private def _generated_fixture_path(
     projectdir: Path,
