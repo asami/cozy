@@ -44,29 +44,29 @@ organization := "org.simplemodeling"
 
 name := "cozy"
 
-version := "0.3.11"
+version := "1.0.0"
 
 // Generated-project defaults. Keep every scaffolded version here so release
 // preparation has one authoritative inventory.
 lazy val scaffoldSbtVersion = "1.9.7"
 
-lazy val sbtCozyVersion = "0.1.18"
+lazy val sbtCozyVersion = "1.0.0"
 
-lazy val scaffoldScalaVersion = "3.3.8"
+lazy val scaffoldScalaVersion = "3.9.0"
 
-lazy val scaffoldCozyVersion = "0.3.11"
+lazy val scaffoldCozyVersion = "1.0.0"
 
 lazy val scaffoldInitialVersion = "0.0.1"
 
 lazy val scaffoldTextusUserAccountVersion = "0.1.4"
 
-lazy val cncfVersion = "0.5.12"
+lazy val cncfVersion = "1.0.0"
 
-lazy val simpleModelingModelVersion = "0.2.3"
+lazy val simpleModelingModelVersion = "1.0.0"
 
-lazy val cncfCollaboratorApiVersion = "0.2.0"
+lazy val cncfCollaboratorApiVersion = "1.0.0"
 
-scalaVersion := "2.12.18"
+scalaVersion := "2.12.21"
 // Tests temporarily change JVM-global Locale and must not overlap.
 Test / parallelExecution := false
 // FULL retains basic integration routes; repeated generation and native media
