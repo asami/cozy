@@ -51,10 +51,13 @@ final case class RepositoryArtifactCatalogVersion(
   component: Option[String],
   publishedAt: Option[String],
   file: Option[String],
-  runtime: Option[RepositoryArtifactRuntimeRequirement]
+  runtime: Option[RepositoryArtifactRuntimeRequirement],
+  integrity: Option[RepositoryArtifactCatalogIntegrity] = None
 ) {
   def effectiveStatus: String = status.getOrElse("active")
 }
+
+final case class RepositoryArtifactCatalogIntegrity(sha256: String, key: String)
 
 final case class RepositoryArtifactRuntimeRequirement(
   minimum: Option[String],
@@ -118,9 +121,12 @@ object RepositoryArtifactCatalog {
   private def _parse_yaml(text: String): RepositoryArtifactCatalog = {
     val parsed = YamlParser.parse(text)
     val root = parsed.values
-    if (root.get("kind").contains("car") && root.get("schemaVersion").contains("2"))
+    val canonical = root.get("kind").contains("car") && root.get("schemaVersion").contains("2")
+    if (canonical)
       _validate_canonical_shape(parsed)
-    val versions = parsed.versions.map(_version)
+    val versions = parsed.versions.zip(parsed.versionfields).map {
+      case (values, fields) => _version(values, canonical && (fields.contains("checksum") || fields.contains("integrityKey")))
+    }
     RepositoryArtifactCatalog(
       schemaVersion = root.getOrElse("schemaVersion", "1"),
       kind = root.getOrElse("kind", ""),
@@ -184,7 +190,7 @@ object RepositoryArtifactCatalog {
     lines.mkString("\n") + "\n"
   }
 
-  private def _version(values: Map[String, String]): RepositoryArtifactCatalogVersion =
+  private def _version(values: Map[String, String], hasintegrity: Boolean): RepositoryArtifactCatalogVersion =
     RepositoryArtifactCatalogVersion(
       version = values.getOrElse("version", ""),
       channel = _non_empty(values.get("channel")),
@@ -192,7 +198,8 @@ object RepositoryArtifactCatalog {
       component = _non_empty(values.get("component")),
       publishedAt = _non_empty(values.get("publishedAt")),
       file = _non_empty(values.get("file")),
-      runtime = _runtime(values)
+      runtime = _runtime(values),
+      integrity = if (hasintegrity) _integrity(values.get("checksum.sha256"), values.get("integrityKey")) else None
     )
 
   private def _runtime(values: Map[String, String]): Option[RepositoryArtifactRuntimeRequirement] = {
@@ -236,8 +243,15 @@ object RepositoryArtifactCatalog {
         val coordinate = _car_coordinate(catalog, version.version)
         _projection(coordinate.mavenArtifactId, catalog.artifactId, "artifactId", "catalog")
         _projection(s"repository/car/${coordinate.carRepositoryRelativePath}", version.file.get, "file", "catalog")
-
-      }
+        version.integrity.foreach { integrity =>
+          val expected = coordinate.value.requireIntegrityKey(integrity.sha256)
+          _require(
+            integrity.key == expected,
+            "Repository artifact catalog integrityKey does not match the release coordinate and checksum.sha256"
+          )
+        }
+      } else
+        _require(version.integrity.isEmpty, "SAR catalog must not carry CAR integrity metadata")
     }
   }
 
@@ -263,7 +277,10 @@ object RepositoryArtifactCatalog {
       _optional_line("component", version.component, 4) ++
       _optional_line("publishedAt", version.publishedAt, 4) ++
       _optional_line("file", version.file, 4) ++
-      version.runtime.toVector.flatMap(_runtime_lines)
+      version.runtime.toVector.flatMap(_runtime_lines) ++
+      version.integrity.toVector.flatMap { integrity =>
+        Vector("    checksum:", s"      sha256: ${integrity.sha256}", s"    integrityKey: ${integrity.key}")
+      }
 
   private def _runtime_lines(runtime: RepositoryArtifactRuntimeRequirement): Vector[String] =
     Vector("    runtime:", "      cncf:") ++
@@ -316,7 +333,7 @@ object RepositoryArtifactCatalog {
         val versioncontext = s"catalog.versions[$index]"
         val versioncursor = _json_object(value, versioncontext, "version")
         if (canonical)
-          _json_only_fields(versioncursor, Set("version", "channel", "status", "component", "publishedAt", "file", "runtime"), versioncontext)
+          _json_only_fields(versioncursor, Set("version", "channel", "status", "component", "publishedAt", "file", "runtime", "checksum", "integrityKey"), versioncontext)
         RepositoryArtifactCatalogVersion(
           version = _json_string(versioncursor, "version", versioncontext).getOrElse(""),
           channel = _json_string(versioncursor, "channel", versioncontext),
@@ -324,7 +341,8 @@ object RepositoryArtifactCatalog {
           component = _json_string(versioncursor, "component", versioncontext),
           publishedAt = _json_string(versioncursor, "publishedAt", versioncontext).orElse(_json_string(versioncursor, "published_at", versioncontext)),
           file = _json_string(versioncursor, "file", versioncontext),
-          runtime = _json_runtime(versioncursor, versioncontext, canonical)
+          runtime = _json_runtime(versioncursor, versioncontext, canonical),
+          integrity = if (canonical) _json_integrity(versioncursor, versioncontext) else None
         )
     }
     RepositoryArtifactCatalog(
@@ -344,6 +362,24 @@ object RepositoryArtifactCatalog {
     )
   }
 
+  private def _json_integrity(cursor: HCursor, context: String): Option[RepositoryArtifactCatalogIntegrity] = {
+    val checksum = _json_field(cursor, "checksum").flatMap { value =>
+      val checksumcursor = _json_object(value, context, "checksum")
+      _json_only_fields(checksumcursor, Set("sha256"), s"$context.checksum")
+      val digest = _json_string(checksumcursor, "sha256", s"$context.checksum")
+      _require(digest.nonEmpty, "Repository artifact catalog checksum requires sha256")
+      digest
+    }
+    _integrity(checksum, _json_string(cursor, "integrityKey", context))
+  }
+
+  private def _integrity(checksum: Option[String], key: Option[String]): Option[RepositoryArtifactCatalogIntegrity] =
+    (checksum, key) match {
+      case (None, None) => None
+      case (Some(digest), Some(value)) => Some(RepositoryArtifactCatalogIntegrity(digest, value))
+      case _ => RAISE.invalidArgumentFault("Repository artifact catalog requires checksum.sha256 and integrityKey together")
+    }
+
   private def _require_no_json_duplicate_fields(text: String): Unit = {
     val input = new JsonFactory().enable(JacksonParser.Feature.STRICT_DUPLICATE_DETECTION).createParser(text)
     try {
@@ -357,7 +393,7 @@ object RepositoryArtifactCatalog {
 
   private def _validate_canonical_shape(parsed: YamlParser.Parsed): Unit = {
     val rootallowed = Set("schemaVersion", "kind", "namespace", "id", "artifactId", "recommended", "latestStable", "latestSnapshot", "status", "aliases", "tags", "terms", "versions")
-    val versionallowed = Set("version", "channel", "status", "component", "publishedAt", "file", "runtime", "runtime.cncf", "runtime.cncf.minimum", "runtime.cncf.maximum", "runtime.cncf.excluded", "runtime.cncf.tested")
+    val versionallowed = Set("version", "channel", "status", "component", "publishedAt", "file", "runtime", "runtime.cncf", "runtime.cncf.minimum", "runtime.cncf.maximum", "runtime.cncf.excluded", "runtime.cncf.tested", "checksum", "checksum.sha256", "integrityKey")
     val rootseen = parsed.values.keySet ++ parsed.lists.keySet.map(_.takeWhile(_ != '.')) ++ parsed.rootfields.map(_.takeWhile(_ != '.'))
     val rootunknown = rootseen.filterNot(rootallowed).toVector.sorted
     _require(rootunknown.isEmpty, s"component.release-coordinate.projection-mismatch source=catalog field=unknown expected=canonical-fields actual=${rootunknown.mkString(",")}")
@@ -366,6 +402,16 @@ object RepositoryArtifactCatalog {
     }
     val versionunknown = versionseen.filterNot(versionallowed).distinct.sorted
     _require(versionunknown.isEmpty, s"component.release-coordinate.projection-mismatch source=catalog field=versions expected=canonical-fields actual=${versionunknown.mkString(",")}")
+    parsed.versions.zip(parsed.versionfields).foreach { case (values, fields) =>
+      val haschecksum = fields.contains("checksum")
+      val hasdigest = values.contains("checksum.sha256")
+      val haskey = values.contains("integrityKey")
+      _require(!values.contains("checksum") && haschecksum == hasdigest && hasdigest == haskey &&
+        fields.contains("integrityKey") == haskey,
+        "Repository artifact catalog requires a checksum.sha256 mapping and integrityKey together")
+    }
+    _require(parsed.versionlists.intersect(Set("checksum", "checksum.sha256", "integrityKey")).isEmpty,
+      "Repository artifact catalog integrity fields must not be lists")
     val emptyruntime = parsed.versionfields.zipWithIndex.collect {
       case (fields, index) if fields.contains("runtime") && !fields.exists(_.startsWith("runtime.cncf.")) => index
     }
@@ -480,7 +526,8 @@ object RepositoryArtifactCatalog {
       lists: Map[String, Vector[String]],
       versions: Vector[Map[String, String]],
       rootfields: Set[String],
-      versionfields: Vector[Set[String]]
+      versionfields: Vector[Set[String]],
+      versionlists: Set[String]
     )
 
     def parse(text: String): Parsed = {
@@ -493,6 +540,7 @@ object RepositoryArtifactCatalog {
       var rootseen = Set.empty[String]
       var versionseen = Set.empty[String]
       var versionfields = Vector.empty[Set[String]]
+      var versionlists = Set.empty[String]
       var versionactive = false
       var inversions = false
 
@@ -555,11 +603,14 @@ object RepositoryArtifactCatalog {
               versionstack = _drop_stack_(versionstack, indent)
               val path = versionstack.map(_._2).mkString(".")
               if (!versionseen.contains(path)) _record_version_(path)
+              versionlists += path
               _append_version_list_(path, trimmed.drop(2).trim)
             } else if (trimmed.contains(":")) {
               val (key, value) = _split_key_value(trimmed)
               versionstack = _drop_stack_(versionstack, indent)
-              val path = _path_(versionstack, key)
+              val path =
+                if (key == "checksum.sha256") "literal.checksum.sha256"
+                else _path_(versionstack, key)
               if (value.isEmpty) {
                 _record_version_(path)
                 versionstack :+= indent -> key
@@ -567,6 +618,8 @@ object RepositoryArtifactCatalog {
                 _record_version_(path)
                 versionvalues = versionvalues.updated(path, _unquote(value))
               }
+            } else if (versionstack.exists { case (depth, key) => key == "checksum" && indent > depth }) {
+              versionseen += "checksum.invalid-content"
             }
           } else if (trimmed.startsWith("- ")) {
             rootstack = _drop_stack_(rootstack, indent)
@@ -588,7 +641,7 @@ object RepositoryArtifactCatalog {
         }
       }
       _finish_version_()
-      Parsed(values, lists, versions, rootseen, versionfields)
+      Parsed(values, lists, versions, rootseen, versionfields, versionlists)
     }
 
     private def _strip_comment(value: String): String = {

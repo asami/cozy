@@ -319,6 +319,8 @@ private[cozy] object RepositoryArtifactPublisher {
         file = Some(s"repository/car/${coordinate.carRepositoryRelativePath}")
       )
     }.getOrElse(entry0)
+    if (existing.versions.exists(entry => entry.version == version && entry.integrity.nonEmpty))
+      RAISE.invalidArgumentFault(s"Cannot replace an integrity-bearing catalog version: $version")
     val releaseversions = existing.versions.filterNot(_is_snapshot_catalog_version)
     val versions =
       if (policy.coordinate.isDefined && snapshotpublish)

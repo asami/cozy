@@ -710,7 +710,7 @@ class CozyCarPublisherSpec
     "isolate local snapshot publication from the project source catalog" which {
       "uses only valid local warehouse history while retaining source bytes" in {
         _with_temp_dir("cozy-publish-car-local-catalog") { dir =>
-          Given("a source catalog containing an unavailable stable release")
+          Given("a source catalog containing an unavailable stable release with formal integrity metadata")
           val projectdir = dir.resolve("project")
           val warehouse = dir.resolve("warehouse")
           val car = _write_canonical_car(
@@ -728,7 +728,11 @@ class CozyCarPublisherSpec
           val sourcecatalogpath = projectdir.resolve(
             "src/main/catalog/car/org/sample/sample-component.yaml"
           )
-          val sourcebytes = Files.readString(sourcecatalogpath, StandardCharsets.UTF_8)
+          val digest = "a" * 64
+          val key = s"org.sample:sample-component:0.1.0@sha256:$digest"
+          val sourcebytes = Files.readString(sourcecatalogpath, StandardCharsets.UTF_8) +
+            s"    checksum:\n      sha256: $digest\n    integrityKey: $key\n"
+          _write(sourcecatalogpath, sourcebytes)
 
           When("Cozy publishes a local CAR snapshot")
           CozyCarPublisher.publish(

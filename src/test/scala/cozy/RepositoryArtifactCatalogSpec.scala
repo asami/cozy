@@ -108,6 +108,41 @@ class RepositoryArtifactCatalogSpec extends AnyWordSpec with Matchers with Given
     _assert_json_type("id-null", _canonical_json("id", "null"), "id", "string", "null")
     _assert_json_type("artifact-id-null", _canonical_json("artifactId", "null"), "artifactId", "string", "null")
   }
+  "retain formal CAR integrity through YAML and JSON round trips" in {
+    Given("a canonical CAR release with a checksum and coordinate-bound integrity key")
+    val digest = "a" * 64
+    val key = s"org.example.textus:textus-semantic-integration-engine:0.1.0@sha256:$digest"
+    val fields = s"    checksum:\n      sha256: $digest\n    integrityKey: $key\n"
+    val yaml = _car_catalog_text.replace("    runtime:\n", fields + "    runtime:\n")
+    val jsonkey = s"org.example:example-sample:0.1.0@sha256:$digest"
+    val json = _canonical_json("runtime", """{"cncf":{"minimum":"0.4.8"}}""").
+      replace("""    "version": "0.1.0",""", s"""    "version": "0.1.0", "checksum": {"sha256": "$digest"}, "integrityKey": "$jsonkey",""")
+    val path = _write(Path.of("target/cozy-test/work/repository-artifact-catalog-spec/catalog/car/org/example/example-sample.json"), json)
+
+    When("both catalogs are loaded and serialized")
+    val catalogs = Vector(RepositoryArtifactCatalog.parse(yaml) -> key, cozy.archive.RepositoryArtifactCatalog.load(path, path.resolveSibling("example-sample.yaml")) -> jsonkey)
+
+    Then("both integrity fields remain on the release")
+    catalogs.foreach { case (catalog, expectedkey) =>
+      catalog.versions.head.integrity.map(_.sha256) shouldBe Some(digest)
+      catalog.versions.head.integrity.map(_.key) shouldBe Some(expectedkey)
+      RepositoryArtifactCatalog.parse(catalog.toYaml) shouldBe catalog
+    }
+
+    And("malformed, incomplete, mismatched, and list-form integrity fields are rejected")
+    Vector(
+      yaml.replace("sha256: " + digest, "sha256: bad"),
+      yaml.replace(s"    integrityKey: $key\n", ""),
+      yaml.replace("0.1.0@sha256:", "0.1.9@sha256:"),
+      yaml.replace(s"sha256: $digest", s"sha256:\n        - $digest"),
+      yaml.replace(s"    checksum:\n      sha256: $digest", s"    checksum.sha256: $digest"),
+      yaml.replace(s"      sha256: $digest", s"    checksum.sha256: $digest"),
+      yaml.replace(s"      sha256: $digest", s"      sha256: $digest\n      -")
+    ).foreach { invalid =>
+      intercept[Throwable](RepositoryArtifactCatalog.parse(invalid))
+    }
+  }
+
   "parse and render valid CAR catalog deterministically" in {
     Given("a canonical CAR YAML catalog")
     When("the catalog is parsed and rendered")
