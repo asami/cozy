@@ -44,7 +44,7 @@ organization := "org.simplemodeling"
 
 name := "cozy"
 
-version := "1.0.0"
+version := "1.0.1"
 
 // Generated-project defaults. Keep every scaffolded version here so release
 // preparation has one authoritative inventory.
@@ -54,7 +54,7 @@ lazy val sbtCozyVersion = "1.0.0"
 
 lazy val scaffoldScalaVersion = "3.9.0"
 
-lazy val scaffoldCozyVersion = "1.0.0"
+lazy val scaffoldCozyVersion = "1.0.1"
 
 lazy val scaffoldInitialVersion = "0.0.1"
 
@@ -123,7 +123,7 @@ libraryDependencies += "org.smartdox" %% "smartdox" % "2.4.19"
 libraryDependencies += "org.goldenport" %% "kaleidox" % "0.6.20"
 
 val simplemodelerVersion =
-  sys.props.getOrElse("simplemodeler.version", sys.env.getOrElse("SIMPLEMODELER_VERSION", "1.1.32"))
+  sys.props.getOrElse("simplemodeler.version", sys.env.getOrElse("SIMPLEMODELER_VERSION", "1.1.33"))
 
 libraryDependencies ++= {
   validateCozySimpleModelerDevelopment.value

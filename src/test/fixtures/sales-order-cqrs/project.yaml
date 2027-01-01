@@ -5,7 +5,7 @@ project:
   component:
     version: "0.1.0-SNAPSHOT"
 build:
-  cozyVersion: "1.0.0"
+  cozyVersion: "1.0.1"
   dependencies:
     compile:
       - "org.goldenport::goldenport-cncf:1.0.0"
