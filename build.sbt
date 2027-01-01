@@ -74,6 +74,31 @@ Test / parallelExecution := false
 Test / test / testOptions += Tests.Argument(TestFrameworks.ScalaTest, "-l", "org.scalatest.tags.Slow")
 // Native focused validation verifies the selected suite names in this report.
 Test / testOnly / testOptions := Seq(Tests.Argument(TestFrameworks.ScalaTest, "-o"))
+
+lazy val testAdmission = taskKey[Unit]("Run Cozy's short repository admission check")
+lazy val admissionTestOnly = inputKey[Unit]("Run the admission selection without consumer fixture tasks")
+
+inConfig(Test)(Defaults.testTaskOptions(admissionTestOnly) ++
+  Defaults.defaultTestTasks(admissionTestOnly) ++ Seq(
+    admissionTestOnly / testFilter := (Defaults.selectedFilter _),
+    admissionTestOnly / testOptions := Seq(Tests.Argument(TestFrameworks.ScalaTest, "-o")),
+    admissionTestOnly := Defaults.inputTests(admissionTestOnly).evaluated
+  ))
+
+testAdmission := Def.taskDyn {
+  val suite = "cozy.compatibility.GenerationRuntimeCatalogSpec"
+  val test = "The local Cozy runtime catalog should admit a later verified CNCF version with the same Cozy binary coordinate"
+  val log = streams.value.log
+  require((Test / definedTests).value.exists(_.name == suite), s"Admission suite is unavailable: $suite")
+  val encoder = java.util.Base64.getUrlEncoder.withoutPadding()
+  val selection = Seq(suite, test).map(value =>
+    encoder.encodeToString(value.getBytes(java.nio.charset.StandardCharsets.UTF_8))).mkString(":")
+  log.info("CNCF-ADMISSION-V1 selected " + selection)
+  val run = (Test / admissionTestOnly).toTask(
+    " " + suite + " -- -C cozy.testing.AdmissionSuccessReporter -t \"" + test + "\"")
+  val complete = Def.task { streams.value.log.info("CNCF-ADMISSION-V1 completed") }
+  Def.sequential(run, complete)
+}.value
 // crossScalaVersions := Seq("2.10.39.2", "2.9.1")
 
 scalacOptions += "-deprecation"
