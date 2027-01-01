@@ -166,6 +166,6 @@ versions:
   - version: 1.0.1
     channel: stable
     status: active
-    cncfVersions: 1.0.0
+    cncfVersions: 1.0.0,1.0.1
     scalaBinaryVersion: "2.12"
     module: org.simplemodeling:cozy_2.12:1.0.1
